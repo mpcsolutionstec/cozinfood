@@ -53,7 +53,7 @@ Deno.serve(async request => {
       const { data: target, error: targetError } = await serviceClient.from('profiles')
         .select('id,username,role').eq('id', userId).eq('restaurant_id', inviter.restaurant_id).maybeSingle()
       if (targetError) throw targetError
-      if (!target || target.role !== 'caixa') return reply({ error: 'Este usuario nao e um Caixa PDV deste restaurante.' }, 404)
+      if (!target || !['caixa', 'cozinha'].includes(target.role)) return reply({ error: 'Usuario sem credenciais locais neste restaurante.' }, 404)
       const { data: duplicate, error: duplicateError } = await serviceClient.from('profiles')
         .select('id').eq('username', username).neq('id', userId).maybeSingle()
       if (duplicateError) throw duplicateError
@@ -102,7 +102,7 @@ Deno.serve(async request => {
     if (rawPhone.length > 30) return reply({ error: 'Telefone invalido.' }, 400)
 
     let authUser
-    if (role === 'caixa') {
+    if (['caixa', 'cozinha'].includes(role)) {
       if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) return reply({ error: 'Use um usuario de 3 a 30 caracteres, sem espacos.' }, 400)
       if (initialPassword.length < 8 || initialPassword.length > 72) return reply({ error: 'A senha inicial deve ter entre 8 e 72 caracteres.' }, 400)
       const { data: duplicate, error: duplicateError } = await serviceClient.from('profiles')
@@ -138,13 +138,13 @@ Deno.serve(async request => {
 
     const { error: profileError } = await serviceClient.from('profiles').insert({
       id: authUser.id, restaurant_id: inviter.restaurant_id, full_name: fullName,
-      phone: rawPhone || null, role, active: true, username: role === 'caixa' ? username : null,
+      phone: rawPhone || null, role, active: true, username: ['caixa','cozinha'].includes(role) ? username : null,
     })
     if (profileError) {
       await serviceClient.auth.admin.deleteUser(authUser.id)
       throw profileError
     }
-    return reply({ ok: true, email: role === 'caixa' ? null : email, username: role === 'caixa' ? username : null, full_name: fullName, role, email_sent: role !== 'caixa' })
+    return reply({ ok: true, email: ['caixa','cozinha'].includes(role) ? null : email, username: ['caixa','cozinha'].includes(role) ? username : null, full_name: fullName, role, email_sent: !['caixa','cozinha'].includes(role) })
   } catch (error) {
     console.error('invite-staff error:', error)
     return reply({ error: error instanceof Error ? error.message : 'Nao foi possivel concluir a operacao.' }, 500)
