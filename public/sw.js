@@ -1,4 +1,4 @@
-const CACHE = 'cozinfood-shell-v6';
+const CACHE = 'cozinfood-shell-v7';
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['./', './manifest.webmanifest', './logo/logo-192.png', './logo/logo-512.png'])));
   self.skipWaiting();
