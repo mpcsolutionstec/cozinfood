@@ -98,7 +98,7 @@ Deno.serve(async request => {
     const username = String(input.username || '').trim().toLowerCase()
     const initialPassword = String(input.password || '')
     if (fullName.length < 2 || fullName.length > 80) return reply({ error: 'O nome deve ter entre 2 e 80 caracteres.' }, 400)
-    if (!['admin', 'garcom', 'caixa'].includes(role)) return reply({ error: 'Funcao invalida.' }, 400)
+    if (!['admin', 'garcom', 'caixa', 'cozinha'].includes(role)) return reply({ error: 'Funcao invalida.' }, 400)
     if (rawPhone.length > 30) return reply({ error: 'Telefone invalido.' }, 400)
 
     let authUser

@@ -7,9 +7,10 @@ const roleInfo = {
   admin: { label: 'Administrador', detail: 'Acesso administrativo completo' },
   garcom: { label: 'Garçom', detail: 'Salão, mesas e envio de pedidos' },
   caixa: { label: 'Caixa PDV', detail: 'PDV e caixa/turnos conforme permissões' },
+  cozinha: { label: 'Cozinha/KDS', detail: 'Acesso somente à Cozinha/KDS' },
 };
 const cashierDefaults = ['pdv.access','pdv.sell','finance.cash.open','finance.cash.close'];
-const defaultByRole = { admin: [], garcom: ['waiter.access'], caixa: cashierDefaults };
+const defaultByRole = { admin: [], garcom: ['waiter.access'], caixa: cashierDefaults, cozinha: ['kds.access'] };
 const permissionOptions = [
   ['pdv.access','Acessar o PDV','Exibe o ponto de venda no menu.'],
   ['pdv.sell','Finalizar vendas','Permite receber pagamentos e concluir vendas.'],
@@ -152,7 +153,7 @@ export default function StaffManager({ profile }) {
 
   const permissionMember = members.find(member => member.id === permissionUserId);
   const permissionDraft = permissionMember ? (drafts[permissionMember.id] || permissionMember) : null;
-  const optionsForMember = permissionMember?.role === 'caixa' ? permissionOptions : permissionMember?.role === 'garcom' ? [['waiter.access','Acessar app do garcom','Permite usar o mapa de mesas e registrar pedidos.']] : [];
+  const optionsForMember = permissionMember?.role === 'caixa' ? permissionOptions : permissionMember?.role === 'garcom' ? [['waiter.access','Acessar app do garcom','Permite usar o mapa de mesas e registrar pedidos.']] : permissionMember?.role === 'cozinha' ? [['kds.access','Acessar Cozinha/KDS','Permite acessar somente a fila de produção.']] : [];
 
   return <div className="staff-page">
     <div className="page-heading staff-heading"><div><h1>Equipe e acessos</h1><p>Crie acessos, ajuste permissoes e limite as telas de cada usuario.</p></div><button className="primary staff-invite-button" onClick={() => { setInviteOpen(true); setError(''); }}><UserPlus size={16}/> Criar acesso</button></div>
