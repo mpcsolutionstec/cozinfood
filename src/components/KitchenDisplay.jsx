@@ -29,8 +29,10 @@ function playKitchenAlert(audio, onError = () => {}) {
   audio.play().catch(onError);
 }
 
-export default function KitchenDisplay() {
-  const [sector, setSector] = useState('all');
+export default function KitchenDisplay({ profile }) {
+  const barOnly = profile?.role === 'bar' || (profile?.permissions || []).includes('kds.bar');
+  const visibleSectors = barOnly ? sectors.filter(item => item.key === 'bar') : sectors;
+  const [sector, setSector] = useState(barOnly ? 'bar' : 'all');
   const { orders, changeStatus, refresh, loading, error, live } = useKDSOrders(sector, 'monitor');
   const [now, setNow] = useState(Date.now());
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -200,7 +202,7 @@ export default function KitchenDisplay() {
     </div>
 
     <div className="kds-toolbar">
-      <div className="kds-sector-filters">{sectors.map(({ key, label, icon: Icon }) => <button key={key} onClick={() => setSector(key)} className={`kds-sector-button ${sector === key ? 'active' : ''}`}>
+      <div className="kds-sector-filters">{visibleSectors.map(({ key, label, icon: Icon }) => <button key={key} onClick={() => setSector(key)} className={`kds-sector-button ${sector === key ? 'active' : ''}`}>
         <Icon size={15}/><span>{label}</span>{key === 'all' && <b>{groups.length}</b>}
       </button>)}</div>
       <div className="kds-toolbar-actions"><span className="kds-queue-count"><b>{formatQuantity(activeQuantity)}</b> itens na fila</span>
