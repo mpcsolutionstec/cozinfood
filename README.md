@@ -36,3 +36,10 @@ No cadastro, a pessoa informa também o nome do restaurante. Após confirmar o e
 - `src/lib/supabaseClient.js`: cliente Supabase usando chave publicável.
 - `supabase/schema.sql`: DDL inicial do banco, enums, índices, triggers e policies.
 - `.github/workflows/pages.yml`: build e publicação via GitHub Pages.
+# Delivery e entregadores
+
+1. Aplique `supabase/migrations/20261204120000_delivery_management.sql` no SQL Editor depois das migrations atuais do COZINFOOD (incluindo financeiro/caixa).
+2. Para cotar por rota, defina `VITE_GOOGLE_MAPS_API_KEY` no ambiente do Vite e habilite Geocoding API e Routes API. Restrinja a chave por origem HTTP e por API no Google Cloud. O calculador usa distancia de rota e recorre a Haversine ou taxa do bairro quando a API de rotas falhar.
+3. Em **Equipe e acessos > Criar acesso**, escolha **Entregador** e convide por e-mail. A migration cria e vincula automaticamente o cadastro operacional do entregador. O usuario entra no mesmo app CozinFood com o papel `motoboy` e ve apenas as proprias entregas.
+
+O schema desta aplicacao usa `restaurant_id` no lugar de `company_id`, e associa despacho a `orders`, `couriers` e `cash_registers` existentes. O acerto cria movimento `sangria` ou `reforco` no caixa aberto por meio de RPC transacional. A funcao Supabase `invite-staff` tambem deve ser redeployada para aceitar o novo papel de entregador.

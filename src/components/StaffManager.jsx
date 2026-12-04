@@ -9,9 +9,10 @@ const roleInfo = {
   caixa: { label: 'Caixa PDV', detail: 'PDV e caixa/turnos conforme permissões' },
   cozinha: { label: 'Cozinha/KDS', detail: 'Acesso somente à Cozinha/KDS' },
   bar: { label: 'Bar', detail: 'Acesso somente ao setor Bar do KDS' },
+  motoboy: { label: 'Entregador', detail: 'Acesso mobile apenas às próprias entregas' },
 };
 const cashierDefaults = ['pdv.access','pdv.sell','finance.cash.open','finance.cash.close'];
-const defaultByRole = { admin: [], garcom: ['waiter.access'], caixa: cashierDefaults, cozinha: ['kds.access'], bar: ['kds.bar'] };
+const defaultByRole = { admin: [], garcom: ['waiter.access'], caixa: cashierDefaults, cozinha: ['kds.access'], bar: ['kds.bar'], motoboy: [] };
 const permissionOptions = [
   ['pdv.access','Acessar o PDV','Exibe o ponto de venda no menu.'],
   ['pdv.sell','Finalizar vendas','Permite receber pagamentos e concluir vendas.'],
