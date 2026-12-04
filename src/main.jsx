@@ -26,6 +26,7 @@ import './brand-theme.css';
 import './financial.css';
 import './financial-history.css';
 import './components/delivery.css';
+import './components/courier-mobile.css';
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   let refreshingForServiceWorkerUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
