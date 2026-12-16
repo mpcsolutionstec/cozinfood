@@ -13,3 +13,5 @@
  .courier-mobile-head .courier-mobile-tools .courier-tool-button{width:38px;padding:0}
  .courier-mobile-head .courier-mobile-tools .courier-install-button,.courier-mobile-head .courier-mobile-tools .courier-logout-button{width:38px;min-width:38px;padding:0;font-size:0}
 }
+
+@media(max-width:600px){.courier-mobile-head .courier-mobile-tools .courier-install-button{width:auto;min-width:94px;padding:0 7px;font-size:10px}.courier-mobile-head .courier-mobile-tools .courier-install-button span{font-size:10px}}
