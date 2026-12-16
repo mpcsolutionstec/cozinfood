@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_SUPABASE_ANON_KEY',
       readEnv('VITE_SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY'),
     ],
+    ['import.meta.env.VITE_GEOAPIFY_API_KEY', readEnv('VITE_GEOAPIFY_API_KEY', 'GEOAPIFY_API_KEY')],
   ].filter(([, value]) => value);
 
   return {

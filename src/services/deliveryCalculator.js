@@ -1,4 +1,16 @@
 const radians = degrees => degrees * Math.PI / 180;
+export async function geocodeWithGeoapify(address, apiKey = import.meta.env.VITE_GEOAPIFY_API_KEY) {
+  if (!apiKey) throw new Error('Configure a chave da API Geoapify para buscar as coordenadas.');
+  if (!address?.trim()) throw new Error('Informe o endereco da loja para buscar as coordenadas.');
+  const params = new URLSearchParams({ text: address.trim(), format: 'json', limit: '1', filter: 'countrycode:br', apiKey });
+  const response = await fetch(`https://api.geoapify.com/v1/geocode/search?${params}`);
+  if (!response.ok) throw new Error(`Geoapify retornou erro (${response.status}). Confira a chave e os limites da API.`);
+  const result = await response.json();
+  const place = result.results?.[0];
+  if (!place || !Number.isFinite(Number(place.lat)) || !Number.isFinite(Number(place.lon))) throw new Error('Nao encontrei coordenadas para esse endereco. Inclua rua, numero, bairro e cidade.');
+  return { lat: Number(place.lat), lng: Number(place.lon), formatted: place.formatted };
+}
+
 export function haversineKm(origin, destination) {
   const dLat = radians(Number(destination.lat) - Number(origin.lat));
   const dLng = radians(Number(destination.lng) - Number(origin.lng));
