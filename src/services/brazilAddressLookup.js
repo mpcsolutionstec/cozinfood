@@ -1,8 +1,11 @@
 const VIACEP_URL = 'https://viacep.com.br/ws';
+const IBGE_CITIES_URL = 'https://servicodados.ibge.gov.br/api/v1/localidades/municipios';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-const CITY_CACHE_KEY = 'cozinfood:brazil-cities:v1';
+const OVERPASS_FALLBACK_URL = 'https://overpass.private.coffee/api/interpreter';
+const CITY_CACHE_KEY = 'cozinfood:brazil-cities:v2';
 const CITY_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 let cityRequest;
+const neighborhoodCache = new Map();
 
 export function formatCep(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 8);
@@ -20,29 +23,29 @@ export async function lookupCep(value) {
 }
 
 async function overpass(query) {
-  const response = await fetch(OVERPASS_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: new URLSearchParams({ data: query }),
-  });
-  if (!response.ok) {
-    if (response.status === 429 || response.status === 504) throw new Error('O mapa esta ocupado no momento. Aguarde um pouco e tente novamente.');
-    throw new Error(`Nao foi possivel consultar o mapa (HTTP ${response.status}).`);
+  let lastError;
+  for (const endpoint of [OVERPASS_URL, OVERPASS_FALLBACK_URL]) {
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: new URLSearchParams({ data: query }),
+      });
+      if (!response.ok) {
+        if ([406, 429, 502, 503, 504].includes(response.status)) {
+          lastError = new Error('O mapa esta ocupado no momento. Aguarde um pouco e tente novamente.');
+          continue;
+        }
+        throw new Error(`Nao foi possivel consultar o mapa (HTTP ${response.status}).`);
+      }
+      const data = await response.json();
+      if (!Array.isArray(data.elements)) throw new Error('O servico de mapas retornou uma resposta invalida.');
+      return data.elements;
+    } catch (error) {
+      lastError = error;
+    }
   }
-  const data = await response.json();
-  if (!Array.isArray(data.elements)) throw new Error('O servico de mapas retornou uma resposta invalida.');
-  return data.elements;
-}
-
-function getState(tags) {
-  const state = tags['addr:state'] || tags['is_in:state'] || tags['name:state'];
-  if (state) return state.trim();
-  const chain = tags['is_in'];
-  if (chain) {
-    const parts = chain.split(',').map(part => part.trim()).filter(Boolean);
-    if (parts.length > 1) return parts.at(-2);
-  }
-  return '';
+  throw lastError || new Error('Nao foi possivel consultar os bairros agora.');
 }
 
 export async function loadBrazilianCities() {
@@ -53,17 +56,16 @@ export async function loadBrazilianCities() {
       if (cached?.expiresAt > Date.now() && Array.isArray(cached.cities) && cached.cities.length) return cached.cities;
     } catch { /* armazenamento indisponivel ou cache invalido */ }
 
-    const query = '[out:json][timeout:90];area["ISO3166-1"="BR"][admin_level=2]->.br;relation["boundary"="administrative"]["admin_level"="8"](area.br);out tags center;';
-    const elements = await overpass(query);
-    const byId = new Map();
-    for (const element of elements) {
-      const tags = element.tags || {};
-      const name = (tags['name:pt'] || tags.name || '').trim();
-      if (element.type !== 'relation' || !name) continue;
-      const state = getState(tags);
-      byId.set(String(element.id), { id: String(element.id), name, state, label: state ? `${name} - ${state}` : name });
-    }
-    const cities = [...byId.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+    const response = await fetch(IBGE_CITIES_URL);
+    if (!response.ok) throw new Error(`Nao foi possivel carregar a lista de municipios do IBGE (HTTP ${response.status}).`);
+    const records = await response.json();
+    if (!Array.isArray(records)) throw new Error('O IBGE retornou uma lista de municipios invalida.');
+    const cities = records.map(record => {
+      const uf = record['regiao-imediata']?.['regiao-intermediaria']?.UF || record.microrregiao?.mesorregiao?.UF || {};
+      const name = String(record.nome || '').trim();
+      const state = String(uf.sigla || uf.nome || '').trim();
+      return { id: String(record.id), name, state, stateName: String(uf.nome || state).trim(), label: state ? `${name} - ${state}` : name };
+    }).filter(city => city.id && city.name).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
     if (!cities.length) throw new Error('Nao encontrei municipios no mapa. Tente novamente mais tarde.');
     try { sessionStorage.setItem(CITY_CACHE_KEY, JSON.stringify({ expiresAt: Date.now() + CITY_CACHE_TTL, cities })); } catch { /* o seletor continua funcionando sem cache */ }
     return cities;
@@ -76,9 +78,13 @@ export async function loadBrazilianCities() {
 
 export async function loadCityNeighborhoods(city) {
   if (!city?.id) return [];
-  const cityId = String(city.id).replace(/\D/g, '');
-  if (!cityId) throw new Error('Selecione uma cidade valida.');
-  const query = `[out:json][timeout:45];relation(${cityId});map_to_area->.city;(nwr["place"~"^(neighbourhood|suburb|quarter|district)$"](area.city);nwr["boundary"="administrative"]["admin_level"~"^(9|10|11)$"](area.city););out tags center;`;
+  const cacheKey = `${city.id}:${city.stateName || city.state || ''}`;
+  if (neighborhoodCache.has(cacheKey)) return neighborhoodCache.get(cacheKey);
+  const stateName = String(city.stateName || city.state || '').trim();
+  const cityName = String(city.name || '').trim();
+  if (!stateName || !cityName) throw new Error('Nao consegui identificar o estado dessa cidade.');
+  const q = value => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const query = `[out:json][timeout:45];area["ISO3166-1"="BR"][admin_level=2]->.br;area["boundary"="administrative"]["admin_level"="4"]["name"="${q(stateName)}"](area.br)->.state;area["boundary"="administrative"]["admin_level"="8"]["name"="${q(cityName)}"](area.state)->.city;(nwr["place"~"^(neighbourhood|suburb|quarter|district)$"](area.city);nwr["boundary"="administrative"]["admin_level"~"^(9|10|11)$"](area.city););out tags center;`;
   const elements = await overpass(query);
   const names = new Map();
   for (const element of elements) {
@@ -86,5 +92,7 @@ export async function loadCityNeighborhoods(city) {
     const name = (tags['name:pt'] || tags.name || '').trim();
     if (name) names.set(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'), name);
   }
-  return [...names.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const result = [...names.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  neighborhoodCache.set(cacheKey, result);
+  return result;
 }
