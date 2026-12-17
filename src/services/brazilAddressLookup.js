@@ -2,6 +2,7 @@ const VIACEP_URL = 'https://viacep.com.br/ws';
 const IBGE_CITIES_URL = 'https://servicodados.ibge.gov.br/api/v1/localidades/municipios';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 const OVERPASS_FALLBACK_URL = 'https://overpass.private.coffee/api/interpreter';
+const OVERPASS_BACKUP_URL = 'https://maps.vk.com/osm/tools/overpass/api/interpreter';
 const CITY_CACHE_KEY = 'cozinfood:brazil-cities:v2';
 const CITY_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 let cityRequest;
@@ -23,8 +24,8 @@ export async function lookupCep(value) {
 }
 
 async function overpass(query) {
-  let lastError;
-  for (const endpoint of [OVERPASS_URL, OVERPASS_FALLBACK_URL]) {
+  let receivedInvalidResponse = false;
+  for (const endpoint of [OVERPASS_URL, OVERPASS_FALLBACK_URL, OVERPASS_BACKUP_URL]) {
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -32,20 +33,18 @@ async function overpass(query) {
         body: new URLSearchParams({ data: query }),
       });
       if (!response.ok) {
-        if ([406, 429, 502, 503, 504].includes(response.status)) {
-          lastError = new Error('O mapa esta ocupado no momento. Aguarde um pouco e tente novamente.');
-          continue;
-        }
-        throw new Error(`Nao foi possivel consultar o mapa (HTTP ${response.status}).`);
+        receivedInvalidResponse = true;
+        continue;
       }
-      const data = await response.json();
-      if (!Array.isArray(data.elements)) throw new Error('O servico de mapas retornou uma resposta invalida.');
+      const body = await response.text();
+      let data;
+      try { data = JSON.parse(body); } catch { receivedInvalidResponse = true; continue; }
+      if (!Array.isArray(data.elements)) { receivedInvalidResponse = true; continue; }
       return data.elements;
-    } catch (error) {
-      lastError = error;
-    }
+    } catch { receivedInvalidResponse = true; }
   }
-  throw lastError || new Error('Nao foi possivel consultar os bairros agora.');
+  if (receivedInvalidResponse) throw new Error('Os servicos de mapas estao temporariamente indisponiveis. Tente novamente ou digite o bairro manualmente.');
+  throw new Error('Nao foi possivel consultar os bairros agora.');
 }
 
 export async function loadBrazilianCities() {
