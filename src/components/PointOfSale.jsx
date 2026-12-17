@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, Plus, QrCode, Search, ShoppingCart, Trash2, Utensils, Wallet, X } from 'lucide-react';
+import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, Plus, QrCode, Search, ShoppingCart, Trash2, Truck, Utensils, Wallet, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from './AuthGate';
 import { useTableStatus } from '../hooks/useTableStatus';
@@ -9,6 +9,7 @@ import { usePosStore } from '../stores/usePosStore';
 import QuantityControl from './QuantityControl';
 
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const deliveryAddressText = value => typeof value === 'string' ? value : [value?.street, value?.number, value?.complement, value?.neighborhood, value?.city, value?.state, value?.zip_code].filter(Boolean).join(', ');
 const paymentOptions = [
   { key: 'cash', log: 'dinheiro', label: 'Dinheiro', icon: Banknote },
   { key: 'credit_card', log: 'credito', label: 'Crédito', icon: CreditCard },
@@ -42,6 +43,8 @@ export default function PointOfSale() {
   const [availableAdditions, setAvailableAdditions] = useState([]);
   const [fractionPricing, setFractionPricing] = useState('maior_valor');
   const [orderItems, setOrderItems] = useState([]);
+  const [deliveryOrders, setDeliveryOrders] = useState([]);
+  const [deliveryOrdersLoading, setDeliveryOrdersLoading] = useState(false);
   const [register, setRegister] = useState(null);
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('all');
@@ -129,20 +132,34 @@ export default function PointOfSale() {
     return order;
   }, [setActiveOrder]);
 
+  const loadDeliveryOrders = useCallback(async () => {
+    if (!supabase || !profile?.restaurant_id) return;
+    setDeliveryOrdersLoading(true);
+    const { data, error: queryError } = await supabase.from('orders')
+      .select('id,order_number,order_type,created_by,customer_name,customer_phone,delivery_address,delivery_fee,total,payment_state,status,notes,created_at,order_items(id,name,quantity,line_total,status,notes)')
+      .eq('restaurant_id', profile.restaurant_id).is('table_id', null)
+      .or('order_type.eq.delivery,created_by.is.null')
+      .order('created_at', { ascending: false });
+    if (queryError) setError(`Falha ao carregar pedidos de delivery: ${queryError.message}`);
+    else setDeliveryOrders((data || []).filter(order => order.status !== 'cancelado' && (order.payment_state !== 'pago' || order.status !== 'entregue')));
+    setDeliveryOrdersLoading(false);
+  }, [profile?.restaurant_id]);
+
   useEffect(() => { loadCatalog(); loadRegister(); }, [loadCatalog, loadRegister]);
+  useEffect(() => { if (mode === 'delivery') loadDeliveryOrders(); }, [mode, loadDeliveryOrders]);
   useEffect(() => {
     if (!supabase || !profile?.restaurant_id) return undefined;
+    const refreshOrders = () => {
+      if (selectedTable) loadActiveOrder(selectedTable).catch(() => {});
+      if (mode === 'delivery') loadDeliveryOrders();
+    };
     const channel = supabase.channel(`pos-${profile.restaurant_id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tables', filter: `restaurant_id=eq.${profile.restaurant_id}` }, refreshTables)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `restaurant_id=eq.${profile.restaurant_id}` }, () => {
-        if (selectedTable) loadActiveOrder(selectedTable).catch(() => {});
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, () => {
-        if (selectedTable) loadActiveOrder(selectedTable).catch(() => {});
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `restaurant_id=eq.${profile.restaurant_id}` }, refreshOrders)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, refreshOrders)
       .subscribe(status => setRealtimeConnected(status === 'SUBSCRIBED'));
     return () => { setRealtimeConnected(false); supabase.removeChannel(channel); };
-  }, [profile?.restaurant_id, selectedTable, refreshTables, loadActiveOrder, loadRegister]);
+  }, [profile?.restaurant_id, selectedTable, mode, refreshTables, loadActiveOrder, loadDeliveryOrders]);
 
   useEffect(() => {
     if (!isCashier) return undefined;
@@ -379,6 +396,7 @@ export default function PointOfSale() {
         <div className="pos-modes" role="group" aria-label="Modo de venda">
           <button className={mode === 'balcao' ? 'active' : ''} onClick={() => selectMode('balcao')}><ShoppingCart size={17}/> Balcão</button>
           <button className={mode === 'salao' ? 'active' : ''} onClick={() => selectMode('salao')}><Utensils size={17}/> Salão / Mesas</button>
+          <button className={mode === 'delivery' ? 'active' : ''} onClick={() => selectMode('delivery')}><Truck size={17}/> Delivery</button>
         </div>
         <div className={`pos-register ${register ? 'open' : ''}`}>
           <span className="pos-register-dot"/><span>Caixa {register ? 'aberto' : 'fechado'}</span>
@@ -390,7 +408,17 @@ export default function PointOfSale() {
     {error && <div className="pos-alert error" role="alert"><X size={17}/><span>{error}</span><button onClick={() => setError('')} aria-label="Fechar mensagem"><X size={15}/></button></div>}
     {message && <div className="pos-alert success" role="status"><Check size={17}/><span>{message}</span><button onClick={() => setMessage('')} aria-label="Fechar mensagem"><X size={15}/></button></div>}
 
-    <div className="pos-workspace">
+    {mode === 'delivery' ? <section className="pos-delivery-inbox">
+      <div className="pos-section-heading"><div><h2>Pedidos de Delivery <span className="pos-ticket-count">{deliveryOrders.length}</span></h2><p>Pedidos recebidos pelo delivery e pelo cardápio digital.</p></div><button className="pos-refresh" onClick={loadDeliveryOrders} disabled={deliveryOrdersLoading} title="Atualizar pedidos"><Clock3 size={16}/>{deliveryOrdersLoading ? ' Atualizando...' : ' Atualizar'}</button></div>
+      {deliveryOrdersLoading && !deliveryOrders.length ? <div className="pos-skeleton">Carregando pedidos...</div> : deliveryOrders.length === 0 ? <div className="pos-empty">Nenhum pedido de delivery aguardando atendimento.</div> : <div className="pos-delivery-order-grid">{deliveryOrders.map(order => <article className="pos-delivery-order" key={order.id}>
+        <header><div><span>{order.created_by == null && order.order_type !== 'delivery' ? 'Cardápio digital' : 'Delivery'}</span><h3>Pedido #{order.order_number}</h3></div><b className={`pos-delivery-status ${order.status}`}>{itemStatus[order.status] || order.status}</b></header>
+        <div className="pos-delivery-customer"><strong>{order.customer_name || 'Cliente'}</strong>{order.customer_phone && <a href={`tel:${order.customer_phone}`}>{order.customer_phone}</a>}</div>
+        <p className="pos-delivery-address">{deliveryAddressText(order.delivery_address) || 'Endereço não informado'}</p>
+        <div className="pos-delivery-items">{(order.order_items || []).map(item => <div key={item.id}><span>{Number(item.quantity)}× {item.name}{item.fraction_label ? ` · ${item.fraction_label}` : ''}</span><b>{money(item.line_total)}</b>{item.notes && <small>{item.notes}</small>}</div>)}</div>
+        {order.notes && <p className="pos-delivery-notes">Obs.: {order.notes}</p>}
+        <footer><span>{order.payment_state === 'pago' ? 'Pago' : 'Pagamento pendente'} · {new Date(order.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span><strong>{money(order.total)}</strong></footer>
+      </article>)}</div>}
+    </section> : <div className="pos-workspace">
       <section className="pos-catalog-panel">
         {mode === 'salao' && <section className="pos-tables-panel">
           <div className="pos-section-heading"><div><h2>Mesas</h2><p>Selecione a mesa para abrir ou continuar a comanda.</p></div><button className="pos-refresh" onClick={refreshTables} title="Atualizar mesas"><Clock3 size={16}/></button></div>
@@ -437,7 +465,7 @@ export default function PointOfSale() {
           <small className="pos-shortcuts">F2 buscar · F3 alternar modo · F4 pagamento · Esc remover último item</small>
         </div>
       </aside>
-    </div>
+    </div>}
 
     {dialog && <div className="pos-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(''); }}>
       {dialog === 'register-open' && <form className="pos-modal" onSubmit={submitOpenRegister}>
