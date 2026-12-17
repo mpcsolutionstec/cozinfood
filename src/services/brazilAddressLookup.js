@@ -47,6 +47,21 @@ async function overpass(query) {
   throw new Error('Nao foi possivel consultar os bairros agora.');
 }
 
+async function geoapifyNeighborhoods(city) {
+  const apiKey = import.meta.env.VITE_GEOAPIFY_API_KEY;
+  if (!apiKey) throw new Error('A chave Geoapify nao esta configurada para a busca alternativa de bairros.');
+  const search = new URLSearchParams({ text: `${city.name}, ${city.stateName || city.state}, Brazil`, type: 'city', format: 'json', limit: '1', apiKey });
+  const geocodeResponse = await fetch(`https://api.geoapify.com/v1/geocode/search?${search}`);
+  if (!geocodeResponse.ok) throw new Error(`Geoapify nao conseguiu localizar a cidade (HTTP ${geocodeResponse.status}).`);
+  const placeId = (await geocodeResponse.json()).results?.[0]?.place_id;
+  if (!placeId) return [];
+  const places = new URLSearchParams({ categories: 'populated_place.neighbourhood,populated_place.suburb,populated_place.quarter,populated_place.district', filter: `place:${placeId}`, limit: '500', lang: 'pt', apiKey });
+  const placesResponse = await fetch(`https://api.geoapify.com/v2/places?${places}`);
+  if (!placesResponse.ok) throw new Error(`Geoapify nao conseguiu listar bairros (HTTP ${placesResponse.status}).`);
+  const data = await placesResponse.json();
+  return (data.features || []).map(feature => String(feature.properties?.name || '').trim()).filter(Boolean);
+}
+
 export async function loadBrazilianCities() {
   if (cityRequest) return cityRequest;
   cityRequest = (async () => {
@@ -84,12 +99,26 @@ export async function loadCityNeighborhoods(city) {
   if (!stateName || !cityName) throw new Error('Nao consegui identificar o estado dessa cidade.');
   const q = value => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const query = `[out:json][timeout:45];area["ISO3166-1"="BR"][admin_level=2]->.br;area["boundary"="administrative"]["admin_level"="4"]["name"="${q(stateName)}"](area.br)->.state;area["boundary"="administrative"]["admin_level"="8"]["name"="${q(cityName)}"](area.state)->.city;(nwr["place"~"^(neighbourhood|suburb|quarter|district)$"](area.city);nwr["boundary"="administrative"]["admin_level"~"^(9|10|11)$"](area.city););out tags center;`;
-  const elements = await overpass(query);
   const names = new Map();
-  for (const element of elements) {
-    const tags = element.tags || {};
-    const name = (tags['name:pt'] || tags.name || '').trim();
-    if (name) names.set(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'), name);
+  let overpassFailure = null;
+  try {
+    const elements = await overpass(query);
+    for (const element of elements) {
+      const tags = element.tags || {};
+      const name = (tags['name:pt'] || tags.name || '').trim();
+      if (name) names.set(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'), name);
+    }
+  } catch (error) {
+    overpassFailure = error;
+  }
+  if (!names.size) {
+    try {
+      const geoapifyNames = await geoapifyNeighborhoods(city);
+      for (const name of geoapifyNames) names.set(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'), name);
+    } catch (error) {
+      if (overpassFailure) throw new Error('Overpass e Geoapify estao indisponiveis para esta cidade. Tente novamente ou digite o bairro manualmente.');
+      throw error;
+    }
   }
   const result = [...names.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   neighborhoodCache.set(cacheKey, result);
