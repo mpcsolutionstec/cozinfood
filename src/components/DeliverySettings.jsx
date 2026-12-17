@@ -18,7 +18,25 @@ export default function DeliverySettings({ profile }) {
   useEffect(()=>{load()},[load]);
   useEffect(()=>{let active=true;loadBrazilianCities().then(data=>{if(active){setCities(data);setCityError('')}}).catch(failure=>{if(active)setCityError(failure.message)}).finally(()=>{if(active)setCitiesLoading(false)});return()=>{active=false}},[]);
   useEffect(()=>{if(cepLookupVersion===cepLookupHandled.current)return;cepLookupHandled.current=cepLookupVersion;const digits=String(settings.store_cep||'').replace(/\D/g,'');if(digits.length!==8)return;let active=true;setCepLoading(true);setCepMessage('Consultando CEP...');lookupCep(digits).then(data=>{if(!active)return;const address=[data.logradouro,data.bairro,[data.localidade,data.uf].filter(Boolean).join(' - ')].filter(Boolean).join(', ');setSettings(current=>({...current,store_address:address||current.store_address}));setCepMessage(address?'Endereco preenchido a partir do CEP.':'CEP encontrado, mas sem nome de rua cadastrado.')}).catch(failure=>{if(active)setCepMessage(failure.message)}).finally(()=>{if(active)setCepLoading(false)});return()=>{active=false}},[cepLookupVersion]);
-  async function saveSettings(e){e.preventDefault();setBusy(true);setError('');const values={...settings,restaurant_id:restaurantId,store_cep:String(settings.store_cep||'').replace(/\D/g,'')||null,store_lat:settings.store_lat===''?null:Number(settings.store_lat),store_lng:settings.store_lng===''?null:Number(settings.store_lng),free_delivery_above:settings.free_delivery_above===''?null:Number(settings.free_delivery_above)};const {error:failure}=await supabase.from('delivery_settings').upsert(values,{onConflict:'restaurant_id'});setBusy(false);failure?setError(failure.message):setNotice('Configuracoes salvas.');}
+  async function saveSettings(e){
+    e.preventDefault();
+    setBusy(true);setError('');setNotice('');
+    const values={...settings,restaurant_id:restaurantId,store_cep:String(settings.store_cep||'').replace(/\D/g,'')||null,store_lat:settings.store_lat===''?null:Number(settings.store_lat),store_lng:settings.store_lng===''?null:Number(settings.store_lng),free_delivery_above:settings.free_delivery_above===''?null:Number(settings.free_delivery_above)};
+    let cepNotSaved=false;
+    try {
+      let {error:failure}=await supabase.from('delivery_settings').upsert(values,{onConflict:'restaurant_id'});
+      if(failure&&/store_cep/i.test(failure.message)&&(/column|schema cache|does not exist|could not find/i.test(failure.message)||failure.code==='42703'||failure.code==='PGRST204')){
+        const {store_cep,...settingsWithoutCep}=values;
+        const retry=await supabase.from('delivery_settings').upsert(settingsWithoutCep,{onConflict:'restaurant_id'});
+        failure=retry.error;
+        if(!failure)cepNotSaved=true;
+      }
+      if(failure)setError(failure.message);
+      else setNotice(cepNotSaved?'Regras salvas. O CEP ainda nao foi salvo: aplique a migration 20261216120000_delivery_store_cep.sql no Supabase.':'Configuracoes salvas.');
+    } catch(failure) {
+      setError(failure?.message||'Nao foi possivel salvar as configuracoes.');
+    } finally {setBusy(false);}
+  }
   async function findStoreCoordinates(){setGeocoding(true);setError('');setNotice('');try{const place=await geocodeWithGeoapify(settings.store_address);setSettings(current=>({...current,store_lat:String(place.lat),store_lng:String(place.lng)}));setNotice(`Coordenadas encontradas${place.formatted?`: ${place.formatted}`:''}. Salve as regras para guardar.`)}catch(failure){setError(failure.message)}finally{setGeocoding(false)}}
   async function addTier(e){e.preventDefault();const {error:failure}=await supabase.from('delivery_km_tiers').insert({...tier,restaurant_id:restaurantId,min_km:Number(tier.min_km),max_km:Number(tier.max_km),fee_amount:Number(tier.fee_amount),estimated_minutes:Number(tier.estimated_minutes)});if(failure)setError(failure.message);else{setTier({min_km:'',max_km:'',fee_amount:'',estimated_minutes:30});load();}}
   async function changeCity(cityId){setSelectedCityId(cityId);setSelectedNeighborhood('');setManualNeighborhood(false);setOsmNeighborhoods([]);setNeighborhoodError('');const city=cities.find(item=>item.id===cityId);setZone(current=>({...current,city:city?.name||'',neighborhood_name:''}));if(!city)return;setNeighborhoodsLoading(true);try{setOsmNeighborhoods(await loadCityNeighborhoods(city))}catch(failure){setNeighborhoodError(failure.message)}finally{setNeighborhoodsLoading(false)}}
