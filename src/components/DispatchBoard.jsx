@@ -29,7 +29,7 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
     supabase.rpc('get_open_cash_register').then(({ data }) => setCashRegisterId(data?.id || null));
   }, []);
 
-  const filteredOrders = store.orders;
+  const filteredOrders = store.statusFilter === 'all' ? store.orders : store.orders.filter(order => order.status === store.statusFilter);
 
   async function dispatch() {
     setBusy(true);
@@ -74,7 +74,7 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
     {store.error && <div className="delivery-alert">{store.error}</div>}
     <div className="delivery-dispatch-grid">
       <section className="delivery-panel">
-        <div className="delivery-panel-title"><div><h2>Prontos para saida <span className="delivery-count">{filteredOrders.length}</span></h2><p>Pedidos liberados pelo KDS aguardando motoboy.</p></div></div>
+        <div className="delivery-panel-title"><div><h2>Prontos para saida <span className="delivery-count">{filteredOrders.length}</span></h2><p>Pedidos liberados pelo KDS aguardando motoboy.</p></div><select aria-label="Filtrar pedidos de despacho" value={store.statusFilter} onChange={event => store.setStatusFilter(event.target.value)}><option value="all">Todos os pedidos</option><option value="pronto">Prontos para despacho</option></select></div>
         <div className="delivery-ready-list">
           {filteredOrders.map(order => {
             const address = order.delivery_address || {};

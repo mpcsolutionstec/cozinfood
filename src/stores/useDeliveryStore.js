@@ -22,7 +22,7 @@ export const useDeliveryStore = create((set, get) => ({ orders: [], dispatches: 
     const readyOrders = (orders.data || []).filter(order => {
       if (['entregue','cancelado'].includes(order.status) || dispatchedOrderIds.has(order.id)) return false;
       const statuses = grouped.get(order.id) || [];
-      return statuses.length > 0 && statuses.every(status => status === 'pronto' || status === 'cancelado');
+      return statuses.some(status => status === 'pronto' || status === 'entregue') && statuses.every(status => ['pronto','entregue','cancelado'].includes(status));
     }).map(order => ({ ...order, status: 'pronto' }));
     const readyOrderIds = new Set(readyOrders.map(order => order.id));
     set(state => ({ orders: readyOrders, dispatches: activeDispatches, couriers: couriers.data || [], selectedOrderIds: state.selectedOrderIds.filter(id => readyOrderIds.has(id)), loading: false }));
