@@ -178,5 +178,7 @@
 .pos-delivery-items small { grid-column:1/-1; color:#758196; }
 .pos-delivery-order>footer { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:13px; padding-top:10px; border-top:1px solid #edf0f3; color:#758196; font-size:10px; }
 .pos-delivery-order>footer strong { color:#192433; font-size:14px; white-space:nowrap; }
+.pos-delivery-pay { width:100%; min-height:39px; display:flex; align-items:center; justify-content:center; gap:7px; margin-top:10px; border:0; border-radius:8px; background:#18794e; color:#fff; font:700 11px 'DM Sans'; cursor:pointer; }
+.pos-delivery-pay:disabled { opacity:.55; cursor:not-allowed; }
 
 .pos-payment-change{background:#fff7ef;border-color:#f5d9c8;color:#b95634;font-weight:700}

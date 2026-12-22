@@ -14,6 +14,9 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
   const [busy, setBusy] = useState(false);
   const [completingId, setCompletingId] = useState('');
   const [cashRegisterId, setCashRegisterId] = useState(null);
+  const [collectionMethods, setCollectionMethods] = useState({});
+  const [deliveryFrom, setDeliveryFrom] = useState('');
+  const [deliveryTo, setDeliveryTo] = useState('');
   const [, setNow] = useState(Date.now());
   const restaurantId = profile?.restaurant_id;
 
@@ -30,11 +33,19 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
   }, []);
 
   const filteredOrders = store.statusFilter === 'all' ? store.orders : store.orders.filter(order => order.status === store.statusFilter);
+  const collectionMethodFor = order => collectionMethods[order.id] || ({ cash: 'dinheiro', credit_card: 'credito', debit_card: 'debito' }[String(order.payment_method || '').toLowerCase()] || order.payment_method || 'dinheiro');
+  const paymentMethodLabel = method => ({ dinheiro: 'Dinheiro', cash: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', credit_card: 'Cartão de crédito', debito: 'Cartão de débito', debit_card: 'Cartão de débito', mixed: 'Pagamento misto', pago_online: 'Pago online' }[String(method || '').toLowerCase()] || 'Dinheiro');
+  const localDate = value => { const date = new Date(value); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
+  const filteredCompleted = store.completedDispatches.filter(item => {
+    if (!item.delivered_at) return false;
+    const date = localDate(item.delivered_at);
+    return (!deliveryFrom || date >= deliveryFrom) && (!deliveryTo || date <= deliveryTo);
+  });
 
   async function dispatch() {
     setBusy(true);
     try {
-      await store.dispatch({ restaurantId, courierId, orderIds: store.selectedOrderIds, cashRegisterId });
+      await store.dispatch({ restaurantId, courierId, orderIds: store.selectedOrderIds, cashRegisterId, collectionMethods });
       setCourierId('');
     } catch (failure) {
       store.setError(failure.message);
@@ -79,10 +90,12 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
           {filteredOrders.map(order => {
             const address = order.delivery_address || {};
             const selected = store.selectedOrderIds.includes(order.id);
-            const payMethod = String(order.payment_method || '').toLowerCase();
+            const payMethod = order.payment_state === 'pago' ? `Pago · ${paymentMethodLabel(order.payment_method || 'pago_online')}` : `Cobrar · ${paymentMethodLabel(collectionMethodFor(order))}`;
             return <article className={`delivery-order-card ${selected ? 'chosen' : ''}`} key={order.id}>
               <label className="delivery-checkbox"><input type="checkbox" checked={selected} disabled={!order.dispatch_ready} onChange={() => store.setSelected(order.id)}/><span/></label>
-              <div className="delivery-order-main"><div className="delivery-order-title"><b>Pedido #{order.order_number}</b><span className={order.dispatch_ready ? 'ready' : 'cooking'}>{order.dispatch_ready ? 'Pronto' : order.status === 'em_preparo' ? 'Em preparo' : 'Na fila do KDS'}</span></div><strong>{order.customer_name || 'Cliente'}</strong><p><MapPin size={14}/>{addressText(address) || 'Endereco nao informado'}</p><div className="delivery-order-meta"><span><Clock3 size={13}/>{elapsed(order.created_at)}</span><span><Wallet size={13}/>{order.payment_state === 'pago' ? 'Pago online' : payMethod.includes('cash') || payMethod === 'dinheiro' ? 'Levar troco / cobrar dinheiro' : 'Levar maquininha'}</span><b>{money(order.total)}</b></div>{order.digital_order && <small>Pedido recebido pelo cardapio digital</small>}{order.notes && <small>Obs.: {order.notes}</small>}</div>
+              <div className="delivery-order-main"><div className="delivery-order-title"><b>Pedido #{order.order_number}</b><span className={order.dispatch_ready ? 'ready' : 'cooking'}>{order.dispatch_ready ? 'Pronto' : order.status === 'em_preparo' ? 'Em preparo' : 'Na fila do KDS'}</span></div><strong>{order.customer_name || 'Cliente'}</strong><p><MapPin size={14}/>{addressText(address) || 'Endereco nao informado'}</p><div className="delivery-order-meta"><span><Clock3 size={13}/>{elapsed(order.created_at)}</span><span><Wallet size={13}/>{payMethod}</span><b>{money(order.total)}</b></div>{order.payment_state !== 'pago' && <label className="delivery-collection-select">Forma para receber<select value={collectionMethodFor(order)} onChange={event => setCollectionMethods(current => ({ ...current, [order.id]: event.target.value }))}><option value="dinheiro">Dinheiro</option><option value="pix">Pix</option><option value="credito">Cartão de crédito</option><option value="debito">Cartão de débito</option></select></label>}{order.digital_order && <small>Pedido recebido pelo cardapio digital</small>}{order.notes && <small>Obs.: {order.notes}</small>}
+                <div className="delivery-order-items"><b>Itens do pedido</b>{(order.order_items || []).map(item => <span key={item.id}>{Number(item.quantity)}× {item.name}{item.fraction_label ? ` · ${item.fraction_label}` : ''}</span>)}</div>
+              </div>
             </article>;
           })}
           {!filteredOrders.length && <div className="delivery-empty">{store.loading ? 'Carregando pedidos do KDS...' : 'Nenhum pedido aguardando despacho.'}</div>}
@@ -105,5 +118,9 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
         </div>
       </section>
     </div>
+    <section className="delivery-panel delivery-history-panel">
+      <div className="delivery-panel-title"><div><h2>Entregas realizadas <span className="delivery-count">{filteredCompleted.length}</span></h2><p>Consulte as entregas concluídas e filtre pela data de entrega.</p></div><div className="delivery-history-filters"><label>De<input type="date" value={deliveryFrom} onChange={event => setDeliveryFrom(event.target.value)}/></label><label>Até<input type="date" value={deliveryTo} onChange={event => setDeliveryTo(event.target.value)}/></label><button className="delivery-secondary" onClick={() => { setDeliveryFrom(''); setDeliveryTo(''); }}>Limpar</button></div></div>
+      <div className="delivery-history-list">{filteredCompleted.map(item => <article key={item.id}><span><b>Pedido #{item.orders?.order_number}</b><small>{item.orders?.customer_name || 'Cliente'} · {item.couriers?.name || 'Entregador'}</small></span><span><b>{new Date(item.delivered_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</b><small>{paymentMethodLabel(item.collection_method || item.orders?.payment_method)} · {money(item.orders?.total)}</small></span></article>)}{!filteredCompleted.length && <div className="delivery-empty">Nenhuma entrega concluída neste período.</div>}</div>
+    </section>
   </div>;
 }

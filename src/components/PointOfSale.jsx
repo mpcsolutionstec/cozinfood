@@ -136,7 +136,7 @@ export default function PointOfSale() {
     if (!supabase || !profile?.restaurant_id) return;
     setDeliveryOrdersLoading(true);
     const { data, error: queryError } = await supabase.from('orders')
-      .select('id,order_number,order_type,customer_name,customer_phone,delivery_address,delivery_fee,total,payment_state,status,notes,created_at,order_items(id,name,quantity,line_total,status,notes)')
+      .select('id,order_number,order_type,customer_name,customer_phone,delivery_address,delivery_fee,total,payment_method,payment_state,status,notes,created_at,order_items(id,name,quantity,line_total,status,notes)')
       .eq('restaurant_id', profile.restaurant_id).is('table_id', null).in('order_type', ['delivery','balcao'])
       .order('created_at', { ascending: false });
     if (queryError) setError(`Falha ao carregar pedidos de delivery: ${queryError.message}`);
@@ -252,10 +252,27 @@ export default function PointOfSale() {
     setPix(null); setPixStatus(''); setDialog('payment');
   };
 
+  const openDeliveryPayment = async order => {
+    if (!isCashier || !canSell) { setError('Seu usuario nao tem permissao para receber este pedido no PDV.'); return; }
+    if (!register) { setError('Abra o caixa antes de receber o pedido.'); if (canOpenRegister) setDialog('register-open'); return; }
+    setBusy(true); setError('');
+    try {
+      const { data, error: paymentError } = await supabase.from('payments').select('amount').eq('order_id', order.id).eq('status', 'pago');
+      if (paymentError) throw paymentError;
+      const paidAmount = (data || []).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+      const due = Math.max(0, Number(order.total || 0) - paidAmount);
+      if (due <= 0) { setMessage(`Pedido #${order.order_number} ja esta pago.`); await loadDeliveryOrders(); return; }
+      setActiveOrder({ ...order, paid_amount: paidAmount });
+      setPaymentRows([{ method: 'cash', amount: due.toFixed(2), cash_received: due.toFixed(2) }]);
+      setPix(null); setPixStatus(''); setDialog('payment');
+    } catch (paymentError) { setError(`Nao foi possivel abrir o recebimento: ${paymentError.message}`); }
+    finally { setBusy(false); }
+  };
+
   useEffect(() => {
     const onKeyDown = event => {
       if (dialog) {
-        if (event.key === 'Escape') { event.preventDefault(); setDialog(''); setPix(null); }
+        if (event.key === 'Escape') { event.preventDefault(); setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }
         return;
       }
       if (event.key === 'F2') { event.preventDefault(); searchRef.current?.focus(); }
@@ -321,7 +338,7 @@ export default function PointOfSale() {
       });
       setDialog(''); setPaymentRows([]); setPix(null); setMessage(`Venda paga. Troco: ${money(result?.change || 0)}.`);
       if (mode === 'salao' && selectedTable) await loadActiveOrder(selectedTable);
-      else clearSession();
+      else { clearSession(); if (mode === 'delivery') await loadDeliveryOrders(); }
     } catch (paymentError) { setError(`Não foi possível concluir o pagamento: ${paymentError.message}`); }
     finally { setBusy(false); }
   };
@@ -419,7 +436,8 @@ export default function PointOfSale() {
         <p className="pos-delivery-address">{deliveryAddressText(order.delivery_address) || 'Endereço não informado'}</p>
         <div className="pos-delivery-items">{(order.order_items || []).map(item => <div key={item.id}><span>{Number(item.quantity)}× {item.name}{item.fraction_label ? ` · ${item.fraction_label}` : ''}</span><b>{money(item.line_total)}</b>{item.notes && <small>{item.notes}</small>}</div>)}</div>
         {order.notes && <p className="pos-delivery-notes">Obs.: {order.notes}</p>}
-        <footer><span>{order.payment_state === 'pago' ? 'Pago' : 'Pagamento pendente'} · {new Date(order.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span><strong>{money(order.total)}</strong></footer>
+        <footer><span>{order.payment_state === 'pago' ? `Pago · ${order.payment_method || 'forma registrada'}` : 'Pagamento pendente'} · {new Date(order.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span><strong>{money(order.total)}</strong></footer>
+        {order.payment_state !== 'pago' && <button className="pos-delivery-pay" onClick={() => openDeliveryPayment(order)} disabled={busy || !isCashier || !canSell}><Wallet size={16}/>{busy ? 'Abrindo recebimento...' : 'Receber pagamento no PDV'}</button>}
       </article>)}</div>}
     </section> : <div className="pos-workspace">
       <section className="pos-catalog-panel">
@@ -485,7 +503,7 @@ export default function PointOfSale() {
         {error && <p className="pos-modal-error">{error}</p>}<div className="pos-customize-total"><span>Preço do item</span><b>{money(customPrice)}</b></div><button type="button" className="pos-primary" onClick={addCustomizedProduct} disabled={Boolean(customProduct.accepts_fractions && customProduct.product_fractions?.length && !customFraction) || Boolean(customProduct.categories?.slug === 'pizzas' && (customSelectedFlavors.length !== customFlavorCount || customSelectedFlavors.some(flavor => !flavor.fraction)))}><Plus size={17}/> Adicionar ao pedido</button>
       </section>}
       {dialog === 'payment' && <form className="pos-modal pos-payment-modal" onSubmit={submitPayment}>
-        <button type="button" className="pos-modal-close" onClick={() => { setDialog(''); setPix(null); }} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><CircleDollarSign size={23}/></span><h2>Finalizar venda</h2><p>{activeOrder ? `Comanda #${activeOrder.order_number}` : mode === 'salao' ? `Mesa ${selectedTable?.number || ''}` : 'Venda rápida no balcão'}</p><div className="pos-payment-total"><span>Saldo a pagar</span><b>{money(totalDue)}</b></div>
+        <button type="button" className="pos-modal-close" onClick={() => { setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><CircleDollarSign size={23}/></span><h2>{mode === 'delivery' ? 'Receber pedido delivery' : 'Finalizar venda'}</h2><p>{activeOrder ? `Pedido #${activeOrder.order_number}` : mode === 'salao' ? `Mesa ${selectedTable?.number || ''}` : 'Venda rápida no balcão'}</p><div className="pos-payment-total"><span>Saldo a pagar</span><b>{money(totalDue)}</b></div>
         {pix ? <div className="pos-pix-panel"><div className="pos-pix-code"><QRCodeSVG value={pix.qr_code} size={196} level="M" includeMargin/></div><strong>{pixStatus}</strong><small>Escaneie o QR Code no aplicativo do banco.</small><button type="button" className="pos-pix-copy" onClick={async () => { await navigator.clipboard.writeText(pix.qr_code); setCopyDone(true); setTimeout(() => setCopyDone(false), 2000); }}>{copyDone ? <Check size={16}/> : <QrCode size={16}/>} {copyDone ? 'Código copiado' : 'Copiar código Pix'}</button></div> : <>
           <div className="pos-payment-rows">{paymentRows.map((row,index) => <div className="pos-payment-row" key={index}><label>Forma<select value={row.method} onChange={event => updatePaymentRow(index,'method',event.target.value)}>{paymentOptions.map(option => <option value={option.key} key={option.key}>{option.label}</option>)}</select></label><label>Valor<input type="number" min="0.01" step="0.01" value={row.amount} onChange={event => updatePaymentRow(index,'amount',event.target.value)} required/></label>{row.method === 'cash' && <label>Recebido<input type="number" min={row.amount || '0'} step="0.01" value={row.cash_received} onChange={event => updatePaymentRow(index,'cash_received',event.target.value)} required/></label>}{paymentRows.length > 1 && <button type="button" className="pos-remove-payment" onClick={() => removePaymentRow(index)} aria-label="Remover forma de pagamento"><Trash2 size={16}/></button>}</div>)}</div>
           <div className="pos-payment-actions"><button type="button" className="pos-add-payment" onClick={addPaymentRow}><Plus size={15}/> Adicionar pagamento misto</button><button type="button" className="pos-add-payment pix" onClick={createPix} disabled={busy}><QrCode size={16}/> Gerar Pix dinâmico</button></div>
