@@ -8,7 +8,7 @@ export const useDeliveryStore = create((set, get) => ({ orders: [], dispatches: 
     if (!supabase || !restaurantId) return;
     set({ loading: true, error: '' });
     const [orders, dispatches, couriers] = await Promise.all([
-      supabase.from('orders').select('id,order_number,customer_name,customer_phone,delivery_address,delivery_fee,total,subtotal,payment_method,payment_state,notes,status,created_at,order_type,created_by,table_id').eq('restaurant_id', restaurantId).is('table_id', null).or('order_type.eq.delivery,created_by.is.null').order('created_at'),
+      supabase.from('orders').select('id,order_number,customer_name,customer_phone,delivery_address,delivery_fee,total,subtotal,payment_method,payment_state,notes,status,created_at,order_type,table_id').eq('restaurant_id', restaurantId).is('table_id', null).in('order_type', ['delivery','balcao']).order('created_at'),
       supabase.from('delivery_dispatches').select('*,couriers(id,name,phone,payment_model,daily_rate,status),orders(id,order_number,customer_name,customer_phone,delivery_address,total,subtotal,delivery_fee,payment_method,payment_state,status,created_at)').eq('restaurant_id', restaurantId).order('dispatched_at'),
       supabase.from('couriers').select('*').eq('restaurant_id', restaurantId).eq('is_active', true).order('name'),
     ]);
@@ -26,11 +26,13 @@ export const useDeliveryStore = create((set, get) => ({ orders: [], dispatches: 
     const dispatchedOrderIds = new Set(allDispatches.map(item => item.order_id));
     const dispatchOrders = orderRows.map(order => {
       if (order.status === 'cancelado' || dispatchedOrderIds.has(order.id)) return null;
+      const digitalOrder = order.order_type === 'balcao' && Boolean(order.customer_name?.trim() && order.customer_phone?.trim());
+      if (order.order_type !== 'delivery' && !digitalOrder) return null;
       const statuses = grouped.get(order.id) || [];
       if (!statuses.length) return null;
       const dispatchReady = statuses.some(status => status === 'pronto' || status === 'entregue') && statuses.every(status => ['pronto','entregue','cancelado'].includes(status));
       const status = dispatchReady ? 'pronto' : statuses.includes('em_preparo') ? 'em_preparo' : 'pendente';
-      return { ...order, status, dispatch_ready: dispatchReady, digital_order: order.created_by == null && order.order_type !== 'delivery' };
+      return { ...order, status, dispatch_ready: dispatchReady, digital_order: digitalOrder };
     }).filter(Boolean);
     const readyOrderIds = new Set(dispatchOrders.filter(order => order.dispatch_ready).map(order => order.id));
     set(state => ({ orders: dispatchOrders, dispatches: activeDispatches, couriers: couriers.data || [], selectedOrderIds: state.selectedOrderIds.filter(id => readyOrderIds.has(id)), loading: false }));

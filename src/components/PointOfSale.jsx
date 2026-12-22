@@ -136,12 +136,15 @@ export default function PointOfSale() {
     if (!supabase || !profile?.restaurant_id) return;
     setDeliveryOrdersLoading(true);
     const { data, error: queryError } = await supabase.from('orders')
-      .select('id,order_number,order_type,created_by,customer_name,customer_phone,delivery_address,delivery_fee,total,payment_state,status,notes,created_at,order_items(id,name,quantity,line_total,status,notes)')
-      .eq('restaurant_id', profile.restaurant_id).is('table_id', null)
-      .or('order_type.eq.delivery,created_by.is.null')
+      .select('id,order_number,order_type,customer_name,customer_phone,delivery_address,delivery_fee,total,payment_state,status,notes,created_at,order_items(id,name,quantity,line_total,status,notes)')
+      .eq('restaurant_id', profile.restaurant_id).is('table_id', null).in('order_type', ['delivery','balcao'])
       .order('created_at', { ascending: false });
     if (queryError) setError(`Falha ao carregar pedidos de delivery: ${queryError.message}`);
-    else setDeliveryOrders((data || []).filter(order => order.status !== 'cancelado' && (order.payment_state !== 'pago' || order.status !== 'entregue')));
+    else setDeliveryOrders((data || []).filter(order => {
+      const isDigitalMenuOrder = order.order_type === 'balcao' && Boolean(order.customer_name?.trim() && order.customer_phone?.trim());
+      const isDeliveryOrder = order.order_type === 'delivery' || isDigitalMenuOrder;
+      return isDeliveryOrder && order.status !== 'cancelado' && (order.payment_state !== 'pago' || order.status !== 'entregue');
+    }));
     setDeliveryOrdersLoading(false);
   }, [profile?.restaurant_id]);
 
@@ -411,7 +414,7 @@ export default function PointOfSale() {
     {mode === 'delivery' ? <section className="pos-delivery-inbox">
       <div className="pos-section-heading"><div><h2>Pedidos de Delivery <span className="pos-ticket-count">{deliveryOrders.length}</span></h2><p>Pedidos recebidos pelo delivery e pelo cardápio digital.</p></div><button className="pos-refresh" onClick={loadDeliveryOrders} disabled={deliveryOrdersLoading} title="Atualizar pedidos"><Clock3 size={16}/>{deliveryOrdersLoading ? ' Atualizando...' : ' Atualizar'}</button></div>
       {deliveryOrdersLoading && !deliveryOrders.length ? <div className="pos-skeleton">Carregando pedidos...</div> : deliveryOrders.length === 0 ? <div className="pos-empty">Nenhum pedido de delivery aguardando atendimento.</div> : <div className="pos-delivery-order-grid">{deliveryOrders.map(order => <article className="pos-delivery-order" key={order.id}>
-        <header><div><span>{order.created_by == null && order.order_type !== 'delivery' ? 'Cardápio digital' : 'Delivery'}</span><h3>Pedido #{order.order_number}</h3></div><b className={`pos-delivery-status ${order.status}`}>{itemStatus[order.status] || order.status}</b></header>
+        <header><div><span>{order.order_type === 'balcao' ? 'Cardápio digital' : 'Delivery'}</span><h3>Pedido #{order.order_number}</h3></div><b className={`pos-delivery-status ${order.status}`}>{itemStatus[order.status] || order.status}</b></header>
         <div className="pos-delivery-customer"><strong>{order.customer_name || 'Cliente'}</strong>{order.customer_phone && <a href={`tel:${order.customer_phone}`}>{order.customer_phone}</a>}</div>
         <p className="pos-delivery-address">{deliveryAddressText(order.delivery_address) || 'Endereço não informado'}</p>
         <div className="pos-delivery-items">{(order.order_items || []).map(item => <div key={item.id}><span>{Number(item.quantity)}× {item.name}{item.fraction_label ? ` · ${item.fraction_label}` : ''}</span><b>{money(item.line_total)}</b>{item.notes && <small>{item.notes}</small>}</div>)}</div>
