@@ -8,12 +8,51 @@ export const AuthContext=createContext(null);
 export const useAuth=()=>useContext(AuthContext);
 
 export default function AuthGate({children}){
- const [session,setSession]=useState(null),[checking,setChecking]=useState(true),[profile,setProfile]=useState(null),[profileState,setProfileState]=useState('idle');const currentUserId=useRef(null);
+ const [session,setSession]=useState(null),[checking,setChecking]=useState(true),[profile,setProfile]=useState(null),[profileState,setProfileState]=useState('idle');const currentUserId=useRef(null),profileRef=useRef(null);
  const [mode,setMode]=useState('login'),[authMethod,setAuthMethod]=useState('email'),[phone,setPhone]=useState(''),[phoneCode,setPhoneCode]=useState(''),[phoneOtpSent,setPhoneOtpSent]=useState(false),[name,setName]=useState(''),[restaurantName,setRestaurantName]=useState(''),[email,setEmail]=useState(''),[usernameLogin,setUsernameLogin]=useState(''),[password,setPassword]=useState(''),[showPassword,setShowPassword]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const [inviteSetup,setInviteSetup]=useState(()=>new URLSearchParams(window.location.search).get('staff-invite')==='1'),[invitePassword,setInvitePassword]=useState(''),[invitePasswordConfirm,setInvitePasswordConfirm]=useState('');
- useEffect(()=>{if(!supabase){setChecking(false);return}let active=true;supabase.auth.getSession().then(({data})=>{if(active){currentUserId.current=data.session?.user?.id??null;setSession(data.session);setChecking(false)}});const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,next)=>{const nextUserId=next?.user?.id??null;if(nextUserId!==currentUserId.current){currentUserId.current=nextUserId;setProfile(null);setProfileState(nextUserId?'loading':'idle')}setSession(next)});return()=>{active=false;subscription.unsubscribe()}},[]);
- useEffect(()=>{if(!session?.user||!supabase){setProfile(null);setProfileState('idle');return}let active=true;const loadProfile=async()=>{const {data,error:e}=await supabase.from('profiles').select('id,full_name,role,restaurant_id,active,username,permissions').eq('id',session.user.id).maybeSingle();if(!active)return;if(e){setError('Nao foi possivel carregar seu perfil. Confira o schema e as politicas RLS do Supabase.');setProfileState('error');return}setProfile(data);setProfileState(data?'loaded':'missing')};setProfileState('loading');loadProfile();const timer=window.setInterval(()=>{if(document.visibilityState==='visible')loadProfile()},20000);return()=>{active=false;window.clearInterval(timer)}},[session?.user?.id]);
- const signOut=useCallback(async()=>{setError('');try{if(supabase){const result=await Promise.race([supabase.auth.signOut({scope:'local'}),new Promise(resolve=>window.setTimeout(()=>resolve({error:new Error('Logout local fallback')}),2500))]);if(result?.error){window.localStorage.removeItem(supabaseAuthStorageKey);window.localStorage.removeItem(`${supabaseAuthStorageKey}-code-verifier`)}}}catch{try{window.localStorage.removeItem(supabaseAuthStorageKey);window.localStorage.removeItem(`${supabaseAuthStorageKey}-code-verifier`)}catch{}}finally{currentUserId.current=null;setProfile(null);setProfileState('idle');setSession(null)}},[]);
+ useEffect(()=>{if(!supabase){setChecking(false);return}let active=true;supabase.auth.getSession().then(({data})=>{if(active){currentUserId.current=data.session?.user?.id??null;setSession(data.session);setChecking(false)}});const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,next)=>{const nextUserId=next?.user?.id??null;if(nextUserId!==currentUserId.current){currentUserId.current=nextUserId;setProfile(null);profileRef.current=null;setProfileState(nextUserId?'loading':'idle')}setSession(next)});return()=>{active=false;subscription.unsubscribe()}},[]);
+ useEffect(() => {
+  if (!session?.user || !supabase) {
+   setProfile(null);
+   profileRef.current = null;
+   setProfileState('idle');
+   return undefined;
+  }
+  let active = true;
+  const loadProfile = async () => {
+   const { data, error: profileError } = await supabase.from('profiles')
+    .select('id,full_name,role,restaurant_id,active,username,permissions')
+    .eq('id', session.user.id).maybeSingle();
+   if (!active) return;
+   if (profileError) {
+    const networkFailure = !navigator.onLine || /fetch|network|offline|timeout|load failed|failed to fetch|connection/i.test(profileError.message || '');
+    if (networkFailure && profileRef.current?.id === session.user.id) {
+     setProfile(profileRef.current);
+     setProfileState('loaded');
+     return;
+    }
+    setError('Nao foi possivel carregar seu perfil. Confira o schema e as politicas RLS do Supabase.');
+    setProfileState('error');
+    return;
+   }
+   profileRef.current = data;
+   setProfile(data);
+   setError('');
+   setProfileState(data ? 'loaded' : 'missing');
+  };
+  setProfileState(profileRef.current?.id === session.user.id ? 'loaded' : 'loading');
+  loadProfile();
+  const timer = window.setInterval(() => {
+   if (document.visibilityState === 'visible') loadProfile();
+  }, 20000);
+  window.addEventListener('online', loadProfile);
+  return () => {
+   active = false;
+   window.clearInterval(timer);
+   window.removeEventListener('online', loadProfile);
+  };
+ }, [session?.user?.id]); const signOut=useCallback(async()=>{setError('');try{if(supabase){const result=await Promise.race([supabase.auth.signOut({scope:'local'}),new Promise(resolve=>window.setTimeout(()=>resolve({error:new Error('Logout local fallback')}),2500))]);if(result?.error){window.localStorage.removeItem(supabaseAuthStorageKey);window.localStorage.removeItem(`${supabaseAuthStorageKey}-code-verifier`)}}}catch{try{window.localStorage.removeItem(supabaseAuthStorageKey);window.localStorage.removeItem(`${supabaseAuthStorageKey}-code-verifier`)}catch{}}finally{currentUserId.current=null;profileRef.current=null;setProfile(null);setProfileState('idle');setSession(null)}},[]);
  const setInvitedUserPassword=async event=>{event.preventDefault();setError('');if(invitePassword.length<8){setError('A senha precisa ter pelo menos 8 caracteres.');return}if(invitePassword!==invitePasswordConfirm){setError('As senhas não são iguais.');return}setBusy(true);try{const {error:passwordError}=await supabase.auth.updateUser({password:invitePassword});if(passwordError)throw passwordError;window.history.replaceState({},document.title,window.location.pathname);setInviteSetup(false);setInvitePassword('');setInvitePasswordConfirm('');setMessage('Senha criada. Seu acesso está pronto.')}catch(passwordError){setError(passwordError.message||'Não foi possível definir a senha. Abra novamente o link do convite.')}finally{setBusy(false)}};
  const submit=async e=>{e.preventDefault();setError('');setMessage('');setBusy(true);try{if(mode==='signup'){const {data,error:e}=await supabase.auth.signUp({email:email.trim(),password,options:{data:{full_name:name.trim(),restaurant_name:restaurantName.trim()}}});if(e)throw e;if(!data.session){setMessage('Conta criada. Confirme seu e-mail e depois entre para concluir a configuração do restaurante.');setMode('login')}else setMessage('Conta criada. Complete o cadastro do restaurante para ativar o painel.')}else if(authMethod==='username'){const usernameValue=usernameLogin.trim().toLowerCase();if(!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(usernameValue))throw new Error('Informe um usuario valido.');const {error:e}=await supabase.auth.signInWithPassword({email:`${usernameValue}@staff.cozinfood.app`,password});if(e)throw e}else if(authMethod==='phone'){const normalizedPhone=normalizeBrazilPhone(phone);if(!normalizedPhone)throw new Error('Informe um telefone brasileiro válido com DDD.');if(!phoneOtpSent){const {error:e}=await supabase.auth.signInWithOtp({phone:normalizedPhone,options:{shouldCreateUser:false}});if(e)throw e;setPhone(normalizedPhone);setPhoneOtpSent(true);setMessage('Código enviado por SMS. Confira as mensagens do telefone.')}else{const {error:e}=await supabase.auth.verifyOtp({phone:normalizedPhone,token:phoneCode.trim(),type:'sms'});if(e)throw e}}else{const {error:e}=await supabase.auth.signInWithPassword({email:email.trim(),password});if(e)throw e}}catch(e){setError(e.message||'Não foi possível concluir. Tente novamente.')}finally{setBusy(false)}};
  const createRestaurant=async e=>{e.preventDefault();setError('');setBusy(true);try{const {error:e}=await supabase.rpc('bootstrap_restaurant_admin',{p_restaurant_name:restaurantName.trim()});if(e)throw e;const {data,error:profileError}=await supabase.from('profiles').select('id,full_name,role,restaurant_id,active,username,permissions').eq('id',session.user.id).single();if(profileError)throw profileError;setProfile(data);setProfileState('loaded')}catch(e){setError(e.message||'Não foi possível configurar o restaurante. Tente novamente.')}finally{setBusy(false)}};

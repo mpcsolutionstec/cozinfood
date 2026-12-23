@@ -31,7 +31,7 @@ function KDS(){const [sector,setSector]=useState('all');const {orders,changeStat
 export default function App(){
  const {profile,signOut}=useAuth();
  if(profile?.role==='motoboy')return <CourierMobileView profile={profile} onLogout={signOut}/>;
- const waiterAllowed = profile?.role === 'admin' || (profile?.permissions || []).includes('waiter.access');
+ const waiterAllowed = ['admin','garcom'].includes(profile?.role) || (profile?.permissions || []).includes('waiter.access');
  if(profile?.role==='garcom')return waiterAllowed ? <WaiterApp onLogout={signOut}/> : <div className="auth-page"><section className="auth-card auth-notice"><h1>Acesso sem permissao</h1><p>Solicite ao administrador acesso ao app do garcom.</p><button className="auth-submit" onClick={signOut}>Sair</button></section></div>;
  return <AdminApp/>;
 }
