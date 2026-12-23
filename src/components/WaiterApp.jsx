@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bell, CircleDollarSign, LogOut, Plus, RefreshCw, Search, ShoppingBag, Wifi, WifiOff, X } from 'lucide-react';
 import { BRAND_MARK } from '../branding';
 import { useAuth } from './AuthGate';
@@ -20,6 +20,7 @@ export default function WaiterApp({ onLogout }) {
   const [noticeIsError, setNoticeIsError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const pendingCount = Object.keys(useWaiterStore(state => state.pendingByTable)).length;
+  const syncingPendingRef = useRef(false);
 
   const refreshTables = useCallback(async () => {
     if (refreshing) return;
@@ -64,26 +65,46 @@ export default function WaiterApp({ onLogout }) {
   }, []);
 
   const syncPending = useCallback(async () => {
-    if (!online || !profile?.restaurant_id || !supabase) return;
-    const { pendingByTable, clearPendingOrder } = useWaiterStore.getState();
+    if (!online || !navigator.onLine || !profile?.restaurant_id || !supabase || syncingPendingRef.current) return;
+    syncingPendingRef.current = true;
     let didSync = false;
-    for (const [tableId, request] of Object.entries(pendingByTable)) {
-      try {
-        const { error: syncError } = await supabase.rpc('submit_waiter_order', {
-          p_table_id: tableId, p_customer_name: request.customerName || '', p_guest_count: request.guestCount || 1,
-          p_items: request.items, p_request_id: request.requestId,
-        });
-        if (syncError) throw syncError;
-        clearPendingOrder(tableId);
-        didSync = true;
-        setNotice('Pedido pendente sincronizado.');
-      } catch { /* Mantém na fila para nova tentativa. */ }
+    try {
+      const requests = Object.entries(useWaiterStore.getState().pendingByTable);
+      for (const [tableId, request] of requests) {
+        if (!navigator.onLine) break;
+        try {
+          const { error: syncError } = await supabase.rpc('submit_waiter_order', {
+            p_table_id: tableId, p_customer_name: request.customerName || '', p_guest_count: request.guestCount || 1,
+            p_items: request.items, p_request_id: request.requestId,
+          });
+          if (syncError) {
+            const status = Number(syncError.status || 0);
+            const rejectedByData = ['22023', 'P0001', '23503', '23514'].includes(String(syncError.code || ''));
+            if (rejectedByData || (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status))) {
+              useWaiterStore.getState().restorePendingOrder(tableId);
+              setNoticeIsError(true);
+              setNotice('O servidor recusou um pedido salvo. Ele voltou ao rascunho para revisao.');
+            }
+            continue;
+          }
+          useWaiterStore.getState().clearPendingOrder(tableId);
+          didSync = true;
+          setNoticeIsError(false);
+          setNotice('Pedido pendente sincronizado com a cozinha.');
+        } catch { /* A fila permanece no armazenamento local para a proxima tentativa. */ }
+      }
+      if (didSync) await refresh();
+    } finally {
+      syncingPendingRef.current = false;
     }
-    if (didSync) refresh();
   }, [online, profile?.restaurant_id, refresh]);
 
-  useEffect(() => { syncPending(); }, [syncPending]);
-
+  useEffect(() => {
+    syncPending();
+    if (!online) return undefined;
+    const retryTimer = window.setInterval(syncPending, 10000);
+    return () => window.clearInterval(retryTimer);
+  }, [syncPending, online, pendingCount]);
   const action = async (kind, table, targetId) => {
     if (!supabase) return setNotice('Conexão com o sistema indisponível.');
     try {

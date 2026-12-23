@@ -33,6 +33,13 @@ export const useWaiterStore = create(persist((set, get) => ({
     delete pendingByTable[tableId];
     return { pendingByTable };
   }),
+  restorePendingOrder: tableId => set(state => {
+    const request = state.pendingByTable[tableId];
+    if (!request?.draft?.length) return state;
+    const pendingByTable = { ...state.pendingByTable };
+    delete pendingByTable[tableId];
+    return { pendingByTable, carts: { ...state.carts, [tableId]: request.draft } };
+  }),
   leaveTable: () => set({ selectedTable: null }),
 }), {
   name: 'cozinfood:waiter:v1',
