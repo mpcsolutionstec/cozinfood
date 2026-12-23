@@ -7,6 +7,7 @@ import './delivery.css';
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const addressText = value => typeof value === 'string' ? value : [value?.street, value?.number, value?.complement, value?.neighborhood, value?.city, value?.state, value?.zip_code].filter(Boolean).join(', ');
 const elapsed = value => `${Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000))} min`;
+const localDate = value => { const date = new Date(value); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 
 export default function DispatchBoard({ profile, onSettlement, onCreateCourier }) {
   const store = useDeliveryStore();
@@ -17,6 +18,8 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
   const [collectionMethods, setCollectionMethods] = useState({});
   const [deliveryFrom, setDeliveryFrom] = useState('');
   const [deliveryTo, setDeliveryTo] = useState('');
+  const [readyFrom, setReadyFrom] = useState('');
+  const [readyTo, setReadyTo] = useState('');
   const [, setNow] = useState(Date.now());
   const restaurantId = profile?.restaurant_id;
 
@@ -32,10 +35,12 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
     supabase.rpc('get_open_cash_register').then(({ data }) => setCashRegisterId(data?.id || null));
   }, []);
 
-  const filteredOrders = store.statusFilter === 'all' ? store.orders : store.orders.filter(order => order.status === store.statusFilter);
+  const filteredOrders = (store.statusFilter === 'all' ? store.orders : store.orders.filter(order => order.status === store.statusFilter)).filter(order => {
+    const date = localDate(order.dispatch_ready_at || order.created_at);
+    return (!readyFrom || date >= readyFrom) && (!readyTo || date <= readyTo);
+  });
   const collectionMethodFor = order => collectionMethods[order.id] || ({ cash: 'dinheiro', credit_card: 'credito', debit_card: 'debito' }[String(order.payment_method || '').toLowerCase()] || order.payment_method || 'dinheiro');
   const paymentMethodLabel = method => ({ dinheiro: 'Dinheiro', cash: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', credit_card: 'Cartão de crédito', debito: 'Cartão de débito', debit_card: 'Cartão de débito', mixed: 'Pagamento misto', pago_online: 'Pago online' }[String(method || '').toLowerCase()] || 'Dinheiro');
-  const localDate = value => { const date = new Date(value); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
   const filteredCompleted = store.completedDispatches.filter(item => {
     if (!item.delivered_at) return false;
     const date = localDate(item.delivered_at);
@@ -85,7 +90,7 @@ export default function DispatchBoard({ profile, onSettlement, onCreateCourier }
     {store.error && <div className="delivery-alert">{store.error}</div>}
     <div className="delivery-dispatch-grid">
       <section className="delivery-panel">
-        <div className="delivery-panel-title"><div><h2>Prontos para saida <span className="delivery-count">{filteredOrders.length}</span></h2><p>Pedidos liberados pelo KDS aguardando motoboy.</p></div><select aria-label="Filtrar pedidos de despacho" value={store.statusFilter} onChange={event => store.setStatusFilter(event.target.value)}><option value="all">Todos os pedidos</option><option value="pronto">Prontos para despacho</option></select></div>
+        <div className="delivery-panel-title"><div><h2>Prontos para saida <span className="delivery-count">{filteredOrders.length}</span></h2><p>Pedidos liberados pelo KDS aguardando motoboy.</p></div><div className="delivery-ready-filters"><label>Saída de<input type="date" value={readyFrom} onChange={event => setReadyFrom(event.target.value)}/></label><label>Até<input type="date" value={readyTo} onChange={event => setReadyTo(event.target.value)}/></label><select aria-label="Filtrar pedidos de despacho" value={store.statusFilter} onChange={event => store.setStatusFilter(event.target.value)}><option value="all">Todos os pedidos</option><option value="pronto">Prontos para despacho</option></select><button type="button" className="delivery-secondary" onClick={() => { setReadyFrom(''); setReadyTo(''); store.setStatusFilter('all'); }}>Limpar</button></div></div>
         <div className="delivery-ready-list">
           {filteredOrders.map(order => {
             const address = order.delivery_address || {};
