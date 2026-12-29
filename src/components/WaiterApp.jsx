@@ -15,6 +15,13 @@ export default function WaiterApp({ onLogout }) {
   const { tables, loading, error, refresh } = useTableStatus(profile?.restaurant_id ? `waiter:${profile.restaurant_id}` : null);
   const selectedTable = useWaiterStore(state => state.selectedTable);
   const selectTable = useWaiterStore(state => state.selectTable);
+  const pendingByTable = useWaiterStore(state => state.pendingByTable);
+  const tablesWithLocalOrders = useMemo(() => tables.map(table => {
+    const pendingOrder = pendingByTable[table.id];
+    if (!pendingOrder) return table;
+    const pendingTotal = (pendingOrder.draft || []).reduce((sum, item) => sum + Number(item.unitPrice || 0) * Number(item.quantity || 1), 0);
+    return { ...table, status: 'ocupada', current_total: Math.max(Number(table.current_total || 0), pendingTotal) };
+  }), [tables, pendingByTable]);
   const [online, setOnline] = useState(navigator.onLine);
   const [notice, setNotice] = useState('');
   const [noticeIsError, setNoticeIsError] = useState(false);
@@ -157,7 +164,7 @@ export default function WaiterApp({ onLogout }) {
     </header>
     {notice && <div className={`waiter-notice ${noticeIsError ? 'is-error' : ''}`} role="status">{notice}<button onClick={() => setNotice('')} aria-label="Fechar"><X size={16}/></button></div>}
     {selectedTable
-      ? <OrderCart table={tables.find(table => table.id === selectedTable.id) || selectedTable} tables={tables} profile={profile} onBack={() => selectTable(null)} onNotice={setNotice} onTableChanged={refresh} onAction={(kind, targetId) => action(kind, tables.find(table => table.id === selectedTable.id) || selectedTable, targetId)}/>
-      : <TableGrid tables={tables} loading={loading} error={error} onRefresh={refreshTables} onSelect={table => selectTable(table)} onAction={action}/>}
+      ? <OrderCart table={tablesWithLocalOrders.find(table => table.id === selectedTable.id) || selectedTable} tables={tablesWithLocalOrders} profile={profile} onBack={() => selectTable(null)} onNotice={setNotice} onTableChanged={refresh} onAction={(kind, targetId) => action(kind, tablesWithLocalOrders.find(table => table.id === selectedTable.id) || selectedTable, targetId)}/>
+      : <TableGrid tables={tablesWithLocalOrders} loading={loading} error={error} onRefresh={refreshTables} onSelect={table => selectTable(table)} onAction={action}/>}
   </main>;
 }
