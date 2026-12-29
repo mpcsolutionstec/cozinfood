@@ -12,7 +12,7 @@ import '../waiter.css';
 export default function WaiterApp({ onLogout }) {
   const { profile, session } = useAuth();
   const waiterName = profile?.full_name?.trim() || session?.user?.user_metadata?.full_name?.trim() || session?.user?.email?.split('@')[0] || 'Garçom';
-  const { tables, loading, error, refresh } = useTableStatus();
+  const { tables, loading, error, refresh } = useTableStatus(profile?.restaurant_id ? `waiter:${profile.restaurant_id}` : null);
   const selectedTable = useWaiterStore(state => state.selectedTable);
   const selectTable = useWaiterStore(state => state.selectTable);
   const [online, setOnline] = useState(navigator.onLine);
@@ -56,6 +56,38 @@ export default function WaiterApp({ onLogout }) {
       setRefreshing(false);
     }
   }, [refresh, refreshing, selectTable]);
+
+  const cacheMenuForOffline = useCallback(async () => {
+    if (!supabase || !navigator.onLine || !profile?.restaurant_id) return;
+    const restaurantId = profile.restaurant_id;
+    let categoryResult, productResult, additionResult, borderResult, restaurantResult;
+    try {
+      [categoryResult, productResult, additionResult, borderResult, restaurantResult] = await Promise.all([
+        supabase.from('categories').select('id,name,slug').eq('restaurant_id', restaurantId).eq('active', true).order('sort_order'),
+        supabase.from('products').select('id,name,description,base_price,category_id,destination_sector,image_url,image_path,accepts_fractions,categories(name,slug),product_fractions(id,name,price,serves,active)').eq('restaurant_id', restaurantId).eq('active', true).order('name'),
+        supabase.from('product_additions').select('id,name,price').eq('restaurant_id', restaurantId).eq('active', true).order('name'),
+        supabase.from('pizza_borders').select('id,name,price').eq('restaurant_id', restaurantId).eq('active', true).order('name'),
+        supabase.from('restaurants').select('fraction_pricing').eq('id', restaurantId).single(),
+      ]);
+    } catch { return; }
+    if ([categoryResult, productResult, additionResult, borderResult, restaurantResult].some(result => result.error)) return;
+    const products = (productResult.data || []).map(product => ({
+      ...product,
+      product_fractions: (product.product_fractions || []).filter(fraction => fraction.active).sort((a, b) => a.price - b.price),
+    }));
+    try {
+      window.localStorage.setItem(`cozinfood:waiter-menu:${restaurantId}`, JSON.stringify({
+        categories: categoryResult.data || [], products, additions: additionResult.data || [], borders: borderResult.data || [],
+        fractionPricing: restaurantResult.data?.fraction_pricing || 'maior_valor', savedAt: Date.now(),
+      }));
+    } catch { /* O menu carregado em tela continua utilizavel mesmo sem espaco de cache. */ }
+  }, [profile?.restaurant_id]);
+
+  useEffect(() => {
+    cacheMenuForOffline();
+    window.addEventListener('online', cacheMenuForOffline);
+    return () => window.removeEventListener('online', cacheMenuForOffline);
+  }, [cacheMenuForOffline]);
 
   useEffect(() => {
     const changed = () => setOnline(navigator.onLine);

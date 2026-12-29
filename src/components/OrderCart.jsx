@@ -11,6 +11,11 @@ const sameFractionSize = (fraction, selected) => selected?.name
 const fractionForProductSize = (product, selected) => (product.product_fractions || []).find(fraction => sameFractionSize(fraction, selected));
 const imageFor = product => product?.image_url || (product?.image_path && supabase ? supabase.storage.from('product-images').getPublicUrl(product.image_path).data.publicUrl : '');
 const statusText = { pendente: 'Na fila', em_preparo: 'Em preparo', pronto: 'Pronto', entregue: 'Entregue', cancelado: 'Cancelado' };
+const readWaiterMenu = restaurantId => {
+  if (!restaurantId) return null;
+  try { return JSON.parse(window.localStorage.getItem(`cozinfood:waiter-menu:${restaurantId}`) || 'null'); }
+  catch { return null; }
+};
 
 export default function OrderCart({ table, tables, profile, onBack, onNotice, onTableChanged, onAction }) {
   const cart = useWaiterStore(state => state.carts[table.id] || EMPTY_CART);
@@ -21,11 +26,11 @@ export default function OrderCart({ table, tables, profile, onBack, onNotice, on
   const queueOrder = useWaiterStore(state => state.queueOrder);
   const pending = useWaiterStore(state => state.pendingByTable[table.id]);
   const guestCount = useWaiterStore(state => state.guestCount);
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [additions, setAdditions] = useState([]);
-  const [borders, setBorders] = useState([]);
-  const [fractionPricing, setFractionPricing] = useState('maior_valor');
+  const [categories, setCategories] = useState(() => readWaiterMenu(profile?.restaurant_id)?.categories || []);
+  const [products, setProducts] = useState(() => readWaiterMenu(profile?.restaurant_id)?.products || []);
+  const [additions, setAdditions] = useState(() => readWaiterMenu(profile?.restaurant_id)?.additions || []);
+  const [borders, setBorders] = useState(() => readWaiterMenu(profile?.restaurant_id)?.borders || []);
+  const [fractionPricing, setFractionPricing] = useState(() => readWaiterMenu(profile?.restaurant_id)?.fractionPricing || 'maior_valor');
   const [order, setOrder] = useState(null);
   const [orderItems, setOrderItems] = useState([]);
   const [category, setCategory] = useState('todas');
@@ -47,20 +52,60 @@ export default function OrderCart({ table, tables, profile, onBack, onNotice, on
   const [targetTableId, setTargetTableId] = useState('');
 
   const loadData = useCallback(async () => {
-    if (!supabase || !profile?.restaurant_id) return;
-    const [categoryResult, productResult, additionResult, borderResult, restaurantResult] = await Promise.all([
-      supabase.from('categories').select('id,name,slug').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('sort_order'),
-      supabase.from('products').select('id,name,description,base_price,category_id,destination_sector,image_url,image_path,accepts_fractions,categories(name,slug),product_fractions(id,name,price,serves,active)').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
-      supabase.from('product_additions').select('id,name,price').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
-      supabase.from('pizza_borders').select('id,name,price').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
-      supabase.from('restaurants').select('fraction_pricing').eq('id', profile.restaurant_id).single(),
-    ]);
+    if (!profile?.restaurant_id) { setLoading(false); return; }
+    const cacheKey = `cozinfood:waiter-menu:${profile.restaurant_id}`;
+    const useCachedMenu = message => {
+      const cached = readWaiterMenu(profile.restaurant_id);
+      if (cached) {
+        setCategories(cached.categories || []);
+        setProducts(cached.products || []);
+        setAdditions(cached.additions || []);
+        setBorders(cached.borders || []);
+        setFractionPricing(cached.fractionPricing || 'maior_valor');
+      }
+      if (message) setNotice(message);
+      setLoading(false);
+      return Boolean(cached);
+    };
+    if (!supabase || !navigator.onLine) {
+      const hadCache = useCachedMenu('Usando o cardápio salvo neste aparelho. Os pedidos serão enviados quando a conexão voltar.');
+      if (!hadCache) setNotice('Este cardápio ainda não foi salvo neste aparelho. Conecte-se uma vez para carregar os produtos e habilitar o uso offline.');
+      return;
+    }
+    let categoryResult, productResult, additionResult, borderResult, restaurantResult;
+    try {
+      [categoryResult, productResult, additionResult, borderResult, restaurantResult] = await Promise.all([
+        supabase.from('categories').select('id,name,slug').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('sort_order'),
+        supabase.from('products').select('id,name,description,base_price,category_id,destination_sector,image_url,image_path,accepts_fractions,categories(name,slug),product_fractions(id,name,price,serves,active)').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
+        supabase.from('product_additions').select('id,name,price').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
+        supabase.from('pizza_borders').select('id,name,price').eq('restaurant_id', profile.restaurant_id).eq('active', true).order('name'),
+        supabase.from('restaurants').select('fraction_pricing').eq('id', profile.restaurant_id).single(),
+      ]);
+    } catch {
+      const hadCache = useCachedMenu('Sem conexão com o servidor. Usando o cardápio salvo neste aparelho; o pedido será sincronizado quando a rede voltar.');
+      if (!hadCache) setNotice('Não foi possível carregar o cardápio. Conecte-se uma vez para salvar os produtos neste aparelho.');
+      return;
+    }
     const fail = categoryResult.error || productResult.error || additionResult.error || borderResult.error || restaurantResult.error;
-    if (fail) { setNotice(`Não foi possível carregar o cardápio: ${fail.message}`); setLoading(false); return; }
-    setCategories(categoryResult.data || []);
-    setProducts((productResult.data || []).map(product => ({ ...product, product_fractions: (product.product_fractions || []).filter(fraction => fraction.active).sort((a,b) => a.price-b.price) })));
-    setAdditions(additionResult.data || []); setBorders(borderResult.data || []);
-    setFractionPricing(restaurantResult.data?.fraction_pricing || 'maior_valor');
+    if (fail) {
+      const hadCache = useCachedMenu(navigator.onLine ? `Não foi possível atualizar o cardápio. ${readWaiterMenu(profile.restaurant_id) ? 'Usando a última cópia salva.' : fail.message}` : 'Sem conexão. Usando o cardápio salvo neste aparelho.');
+      if (!hadCache) setNotice(`Não foi possível carregar o cardápio: ${fail.message}`);
+      return;
+    }
+    const nextMenu = {
+      categories: categoryResult.data || [],
+      products: (productResult.data || []).map(product => ({ ...product, product_fractions: (product.product_fractions || []).filter(fraction => fraction.active).sort((a,b) => a.price-b.price) })),
+      additions: additionResult.data || [],
+      borders: borderResult.data || [],
+      fractionPricing: restaurantResult.data?.fraction_pricing || 'maior_valor',
+      savedAt: Date.now(),
+    };
+    setCategories(nextMenu.categories);
+    setProducts(nextMenu.products);
+    setAdditions(nextMenu.additions); setBorders(nextMenu.borders);
+    setFractionPricing(nextMenu.fractionPricing);
+    try { window.localStorage.setItem(cacheKey, JSON.stringify(nextMenu)); } catch { /* Cardapio permanece disponivel em memoria nesta sessao. */ }
+    setNotice('');
     setLoading(false);
   }, [profile?.restaurant_id]);
 
@@ -78,7 +123,10 @@ export default function OrderCart({ table, tables, profile, onBack, onNotice, on
 
   useEffect(() => { loadData(); loadOrder(); }, [loadData, loadOrder]);
   useEffect(() => {
-    const updateOnline = () => setOnline(navigator.onLine);
+    const updateOnline = () => {
+      setOnline(navigator.onLine);
+      if (navigator.onLine) loadData();
+    };
     window.addEventListener('online', updateOnline); window.addEventListener('offline', updateOnline);
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     const channel = supabase?.channel(`waiter-order-${table.id}`)
@@ -86,7 +134,7 @@ export default function OrderCart({ table, tables, profile, onBack, onNotice, on
       .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, loadOrder)
       .subscribe();
     return () => { window.removeEventListener('online', updateOnline); window.removeEventListener('offline', updateOnline); clearInterval(timer); if (channel) supabase.removeChannel(channel); };
-  }, [table.id, loadOrder]);
+  }, [table.id, loadData, loadOrder]);
 
   const productsFiltered = useMemo(() => products.filter(product => {
     const matchesCategory = category === 'todas' || product.category_id === category;
