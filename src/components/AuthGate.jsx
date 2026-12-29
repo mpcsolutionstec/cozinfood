@@ -6,6 +6,13 @@ import {BRAND_LOGO} from '../branding';
 
 export const AuthContext=createContext(null);
 export const useAuth=()=>useContext(AuthContext);
+const cachedProfileFor = userId => {
+ try {
+  const value = window.localStorage.getItem(`cozinfood:auth-profile:${userId}`);
+  const cached = value ? JSON.parse(value) : null;
+  return cached?.id === userId ? cached : null;
+ } catch { return null; }
+};
 
 export default function AuthGate({children}){
  const [session,setSession]=useState(null),[checking,setChecking]=useState(true),[profile,setProfile]=useState(null),[profileState,setProfileState]=useState('idle');const currentUserId=useRef(null),profileRef=useRef(null);
@@ -20,6 +27,11 @@ export default function AuthGate({children}){
    return undefined;
   }
   let active = true;
+  const cachedProfile = profileRef.current?.id === session.user.id ? profileRef.current : cachedProfileFor(session.user.id);
+  if (cachedProfile) {
+   profileRef.current = cachedProfile;
+   setProfile(cachedProfile);
+  }
   const loadProfile = async () => {
    const { data, error: profileError } = await supabase.from('profiles')
     .select('id,full_name,role,restaurant_id,active,username,permissions')
@@ -27,8 +39,10 @@ export default function AuthGate({children}){
    if (!active) return;
    if (profileError) {
     const networkFailure = !navigator.onLine || /fetch|network|offline|timeout|load failed|failed to fetch|connection/i.test(profileError.message || '');
-    if (networkFailure && profileRef.current?.id === session.user.id) {
-     setProfile(profileRef.current);
+    const fallbackProfile = profileRef.current?.id === session.user.id ? profileRef.current : cachedProfileFor(session.user.id);
+    if (networkFailure && fallbackProfile) {
+     profileRef.current = fallbackProfile;
+     setProfile(fallbackProfile);
      setProfileState('loaded');
      return;
     }
@@ -36,8 +50,21 @@ export default function AuthGate({children}){
     setProfileState('error');
     return;
    }
+   if (!data && !navigator.onLine) {
+    const fallbackProfile = profileRef.current?.id === session.user.id ? profileRef.current : cachedProfileFor(session.user.id);
+    if (fallbackProfile) {
+     profileRef.current = fallbackProfile;
+     setProfile(fallbackProfile);
+     setProfileState('loaded');
+     return;
+    }
+   }
    profileRef.current = data;
    setProfile(data);
+   try {
+    if (data) window.localStorage.setItem(`cozinfood:auth-profile:${session.user.id}`, JSON.stringify(data));
+    else window.localStorage.removeItem(`cozinfood:auth-profile:${session.user.id}`);
+   } catch { /* O perfil em memoria continua disponivel mesmo sem armazenamento local. */ }
    setError('');
    setProfileState(data ? 'loaded' : 'missing');
   };
