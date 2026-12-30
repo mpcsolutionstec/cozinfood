@@ -20,6 +20,13 @@ export const finalizePosOrder = input => unwrap(supabase.rpc('pos_finalize_order
   p_payments: input.payments,
 }));
 
+export const paySelectedOrderItems = input => unwrap(supabase.rpc('pos_pay_selected_order_items', {
+  p_order_id: input.orderId,
+  p_cash_register_id: input.cashRegisterId,
+  p_item_allocations: input.items,
+  p_payment: input.payment,
+}));
+
 export const openPosCashRegister = openingAmount => unwrap(supabase.rpc('pos_open_cash_register', {
   p_opening_amount: Number(openingAmount || 0),
 }));

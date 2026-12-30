@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, Plus, QrCode, Search, ShoppingCart, Trash2, Truck, Utensils, Wallet, X } from 'lucide-react';
+import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, ListChecks, Plus, QrCode, Search, ShoppingCart, Trash2, Truck, Utensils, Wallet, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from './AuthGate';
 import { useTableStatus } from '../hooks/useTableStatus';
 import { supabase } from '../lib/supabaseClient';
-import { closePosCashRegister, createPosPix, finalizePosOrder, openPosCashRegister, savePosOrder } from '../services/posService';
+import { closePosCashRegister, createPosPix, finalizePosOrder, openPosCashRegister, paySelectedOrderItems, savePosOrder } from '../services/posService';
 import { usePosStore } from '../stores/usePosStore';
 import QuantityControl from './QuantityControl';
 
@@ -57,6 +57,8 @@ export default function PointOfSale() {
   const [closingJustification, setClosingJustification] = useState('');
   const countedTotal = Object.values(closingBreakdown).reduce((total, amount) => total + Number(amount || 0), 0);
   const [paymentRows, setPaymentRows] = useState([]);
+  const [selectedPaymentItems, setSelectedPaymentItems] = useState({});
+  const [partialCheckout, setPartialCheckout] = useState(null);
   const cashChange = paymentRows.reduce((sum, row) => row.method === 'cash'
     ? sum + Math.max(0, Number(row.cash_received || 0) - Number(row.amount || 0))
     : sum, 0);
@@ -120,15 +122,23 @@ export default function PointOfSale() {
       setOrderItems([]);
       return null;
     }
-    const [{ data: itemData }, { data: paymentsData }] = await Promise.all([
+    const [{ data: itemData, error: itemError }, { data: paymentsData, error: paymentsError }, { data: splitsData, error: splitsError }] = await Promise.all([
       supabase.from('order_items').select('id,name,quantity,unit_price,line_total,fraction_label,status,notes,created_at')
         .eq('order_id', data.id).order('created_at'),
       supabase.from('payments').select('amount').eq('order_id', data.id).eq('status', 'pago'),
+      supabase.from('order_splits').select('status,order_split_items(order_item_id,quantity)').eq('order_id', data.id),
     ]);
+    if (itemError || paymentsError || splitsError) throw itemError || paymentsError || splitsError;
     const paidAmount = (paymentsData || []).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+    const allocatedQuantities = {};
+    (splitsData || []).filter(split => !['falhou','cancelado','estornado'].includes(split.status)).forEach(split => {
+      (split.order_split_items || []).forEach(allocation => {
+        allocatedQuantities[allocation.order_item_id] = (allocatedQuantities[allocation.order_item_id] || 0) + Number(allocation.quantity || 0);
+      });
+    });
     const order = { ...data, paid_amount: paidAmount };
     setActiveOrder(order);
-    setOrderItems(itemData || []);
+    setOrderItems((itemData || []).map(item => ({ ...item, allocated_quantity: allocatedQuantities[item.id] || 0 })));
     return order;
   }, [setActiveOrder]);
 
@@ -202,6 +212,16 @@ export default function PointOfSale() {
   const totalDue = Math.max(0, activeOrderTotal + cartTotal - Number(activeOrder?.paid_amount || 0));
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const tableOrdersTotal = orderItems.filter(item => item.status !== 'cancelado').reduce((sum, item) => sum + Number(item.line_total || 0), 0);
+  const selectableOrderItems = orderItems.filter(item => item.status !== 'cancelado' && Number(item.quantity || 0) - Number(item.allocated_quantity || 0) > 0.001);
+  const selectedOrderAllocations = selectableOrderItems.filter(item => Number(selectedPaymentItems[item.id] || 0) > 0).map(item => ({
+    item_id: item.id,
+    quantity: Math.min(Number(selectedPaymentItems[item.id]), Number(item.quantity) - Number(item.allocated_quantity || 0)),
+  }));
+  const selectedOrderItemsTotal = selectedOrderAllocations.reduce((sum, allocation) => {
+    const item = orderItems.find(row => row.id === allocation.item_id);
+    return sum + Math.round(Number(item?.line_total || 0) * allocation.quantity / Number(item?.quantity || 1) * 100) / 100;
+  }, 0);
+  const selectedItemsRemainder = Math.max(0, totalDue - selectedOrderItemsTotal);
 
   const selectMode = nextMode => {
     if (nextMode === mode) return;
@@ -248,8 +268,32 @@ export default function PointOfSale() {
     if (!isCashier) { setError('O recebimento no PDV é liberado para os perfis administrador e caixa.'); return; }
     if (!register) { setError('Abra o caixa antes de finalizar o pagamento.'); if (canOpenRegister) setDialog('register-open'); return; }
     if (!cart.length && !activeOrder) { setError('Adicione itens ou abra uma comanda antes de finalizar.'); return; }
-    setError(''); setPaymentRows([{ method: 'cash', amount: totalDue.toFixed(2), cash_received: totalDue.toFixed(2) }]);
+    setError(''); setPartialCheckout(null); setPaymentRows([{ method: 'cash', amount: totalDue.toFixed(2), cash_received: totalDue.toFixed(2) }]);
     setPix(null); setPixStatus(''); setDialog('payment');
+  };
+
+  const openSelectedItemPayment = () => {
+    if (!isCashier || !canSell) { setError('Seu usuario nao tem permissao para receber pagamentos no PDV.'); return; }
+    if (!register) { setError('Abra o caixa antes de receber os itens.'); if (canOpenRegister) setDialog('register-open'); return; }
+    if (!activeOrder?.id) { setError('Envie os itens para a comanda antes de receber uma parte da conta.'); return; }
+    if (cart.length) { setError('Envie os novos itens para a cozinha antes de dividir o pagamento da comanda.'); return; }
+    if (!selectableOrderItems.length) { setError('Nao ha itens disponiveis para um novo pagamento parcial.'); return; }
+    setError(''); setSelectedPaymentItems({}); setPartialCheckout(null); setDialog('item-payment');
+  };
+
+  const continueSelectedItemPayment = () => {
+    if (!selectedOrderAllocations.length || selectedOrderItemsTotal <= 0) {
+      setError('Selecione os itens que este cliente vai pagar.');
+      return;
+    }
+    if (selectedOrderItemsTotal > totalDue + 0.01) {
+      setError('O valor dos itens selecionados ultrapassa o saldo em aberto da comanda.');
+      return;
+    }
+    const checkout = { orderId: activeOrder.id, items: selectedOrderAllocations, amount: Number(selectedOrderItemsTotal.toFixed(2)) };
+    setPartialCheckout(checkout);
+    setPaymentRows([{ method: 'cash', amount: checkout.amount.toFixed(2), cash_received: checkout.amount.toFixed(2) }]);
+    setPix(null); setPixStatus(''); setError(''); setDialog('payment');
   };
 
   const openDeliveryPayment = async order => {
@@ -331,8 +375,23 @@ export default function PointOfSale() {
       const targetOrder = await ensureOrderForCheckout();
       const payments = paymentRows.map(row => ({ method: row.method, amount: Number(row.amount || 0), cash_received: Number(row.cash_received || row.amount || 0) }));
       const sum = payments.reduce((total, row) => total + row.amount, 0);
-      const due = Math.max(0, Number(targetOrder.total || 0) - Number(targetOrder.paid_amount || 0));
+      const due = partialCheckout?.orderId === targetOrder.id
+        ? Number(partialCheckout.amount || 0)
+        : Math.max(0, Number(targetOrder.total || 0) - Number(targetOrder.paid_amount || 0));
       if (Math.abs(sum - due) > 0.01) throw new Error(`Os pagamentos somam ${money(sum)}; o saldo é ${money(due)}.`);
+      if (partialCheckout?.orderId === targetOrder.id) {
+        if (payments.length !== 1) throw new Error('Use uma forma de pagamento para os itens selecionados.');
+        const partialResult = await paySelectedOrderItems({
+          orderId: targetOrder.id,
+          cashRegisterId: register.id,
+          items: partialCheckout.items,
+          payment: payments[0],
+        });
+        setDialog(''); setPaymentRows([]); setPix(null); setPartialCheckout(null); setSelectedPaymentItems({});
+        setMessage(`Pagamento dos itens registrado. Saldo restante da mesa: ${money(partialResult?.remaining || 0)}.`);
+        if (mode === 'salao' && selectedTable) await loadActiveOrder(selectedTable);
+        return;
+      }
       const result = await finalizePosOrder({
         orderId: targetOrder.id, cashRegisterId: register.id, payments,
       });
@@ -359,6 +418,7 @@ export default function PointOfSale() {
   };
 
   const cancelOrderItem = async item => {
+    if (Number(item.allocated_quantity || 0) > 0) { setError('Este item ja esta reservado ou pago em uma divisao. Nao e possivel cancela-lo pela comanda.'); return; }
     if (item.status !== 'pendente') { setError('Um item que já entrou em preparo não pode ser cancelado pelo PDV.'); return; }
     if (noticeItemId !== item.id) { setNoticeItemId(item.id); return; }
     setBusy(true); setError('');
@@ -466,7 +526,7 @@ export default function PointOfSale() {
       <aside className="pos-ticket">
         <header className="pos-ticket-header"><div><h2>{mode === 'salao' ? selectedTable ? `Mesa ${selectedTable.number}` : 'Comanda da mesa' : 'Venda de balcão'}</h2><p>{activeOrder ? `Comanda #${activeOrder.order_number} · ${itemStatus[activeOrder.status] || activeOrder.status}` : 'Novo pedido'}</p></div><span className="pos-ticket-count">{itemCount} {itemCount === 1 ? 'item' : 'itens'}</span></header>
         {mode === 'salao' && !selectedTable && <div className="pos-ticket-empty"><Utensils size={28}/><b>Escolha uma mesa</b><span>O pedido será associado a ela.</span></div>}
-        {mode === 'salao' && selectedTable && orderItems.length > 0 && <section className="pos-existing-items"><div className="pos-subheading"><b>Itens da comanda</b><small>{activeOrder ? `#${activeOrder.order_number}` : ''}</small></div>{orderItems.filter(item => item.status !== 'cancelado').map(item => <div className="pos-existing-item" key={item.id}><span className="pos-item-qty">{Number(item.quantity)}×</span><div className="pos-item-description"><b>{item.name}</b><small>{item.fraction_label || itemStatus[item.status] || item.status}</small></div><strong>{money(item.line_total)}</strong>{item.status === 'pendente' && <button className="pos-cancel-item" onClick={() => cancelOrderItem(item)} disabled={busy} aria-label={`Cancelar ${item.name}`} title={noticeItemId === item.id ? 'Clique novamente para confirmar' : 'Cancelar item'}>{noticeItemId === item.id ? <Check size={15}/> : <Trash2 size={15}/>}</button>}</div>)}</section>}
+        {mode === 'salao' && selectedTable && orderItems.length > 0 && <section className="pos-existing-items"><div className="pos-subheading"><b>Itens da comanda</b><small>{activeOrder ? `#${activeOrder.order_number}` : ''}</small></div>{orderItems.filter(item => item.status !== 'cancelado').map(item => <div className="pos-existing-item" key={item.id}><span className="pos-item-qty">{Number(item.quantity)}×</span><div className="pos-item-description"><b>{item.name}</b><small>{item.fraction_label || itemStatus[item.status] || item.status}{Number(item.allocated_quantity || 0) > 0 ? ` · Reservado/pago: ${Number(item.allocated_quantity)} de ${Number(item.quantity)}` : ''}</small></div><strong>{money(item.line_total)}</strong>{item.status === 'pendente' && <button className="pos-cancel-item" onClick={() => cancelOrderItem(item)} disabled={busy} aria-label={`Cancelar ${item.name}`} title={noticeItemId === item.id ? 'Clique novamente para confirmar' : 'Cancelar item'}>{noticeItemId === item.id ? <Check size={15}/> : <Trash2 size={15}/>}</button>}</div>)}</section>}
         {cart.length > 0 && <section className="pos-cart-items"><div className="pos-subheading"><b>{mode === 'salao' ? 'Novos itens' : 'Itens da venda'}</b><small>{itemCount}</small></div>{cart.map(item => {
           const price = Number(item.unitPrice ?? item.fraction?.price ?? item.product.base_price) + (item.additions || []).reduce((sum, addition) => sum + Number(addition.price || 0) * Number(addition.quantity || 1), 0);
           const image = publicImage(item.product);
@@ -482,13 +542,29 @@ export default function PointOfSale() {
           {mode === 'salao' && activeOrder && <div><span>Comanda atual</span><b>{money(tableOrdersTotal)}</b></div>}
           {cart.length > 0 && <div><span>{mode === 'salao' ? 'Novos itens' : 'Subtotal'}</span><b>{money(cartTotal)}</b></div>}
           <div className="pos-ticket-total"><span>Total {mode === 'salao' ? 'da comanda' : 'da venda'}</span><strong>{money(mode === 'salao' ? tableOrdersTotal + cartTotal : cartTotal)}</strong></div>
-          {mode === 'balcao' ? <button className="pos-primary" onClick={openPayment} disabled={!cart.length || busy || !canSell}><CircleDollarSign size={18}/> Finalizar pagamento <kbd>F4</kbd></button> : <div className="pos-salon-actions"><button className="pos-primary" onClick={sendToKitchen} disabled={!cart.length || !selectedTable || busy}><ChefHat size={18}/> Enviar à produção</button><button className="pos-secondary" onClick={openPayment} disabled={!activeOrder && !cart.length || busy || !canSell}><Wallet size={17}/> Fechar conta</button></div>}
+          {mode === 'balcao' ? <button className="pos-primary" onClick={openPayment} disabled={!cart.length || busy || !canSell}><CircleDollarSign size={18}/> Finalizar pagamento <kbd>F4</kbd></button> : <div className="pos-salon-actions"><button className="pos-primary" onClick={sendToKitchen} disabled={!cart.length || !selectedTable || busy}><ChefHat size={18}/> Enviar à produção</button><button className="pos-secondary" onClick={openPayment} disabled={!activeOrder && !cart.length || busy || !canSell}><Wallet size={17}/> Fechar conta</button>{activeOrder && <button className="pos-secondary pos-select-items-action" onClick={openSelectedItemPayment} disabled={busy || !canSell || cart.length > 0 || !selectableOrderItems.length}><ListChecks size={17}/> Selecionar itens</button>}</div>}
           <small className="pos-shortcuts">F2 buscar · F3 alternar modo · F4 pagamento · Esc remover último item</small>
         </div>
       </aside>
     </div>}
 
-    {dialog && <div className="pos-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(''); }}>
+    {dialog && <div className="pos-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) { setDialog(''); if (dialog === 'payment') setPartialCheckout(null); } }}>
+      {dialog === 'item-payment' && <section className="pos-modal pos-item-payment-modal" role="dialog" aria-modal="true" aria-labelledby="pos-item-payment-title">
+        <button type="button" className="pos-modal-close" onClick={() => setDialog('')} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><ListChecks size={23}/></span><h2 id="pos-item-payment-title">Selecionar itens para pagar</h2><p>Mesa {selectedTable?.number} · Comanda #{activeOrder?.order_number}. Os outros itens permanecem em aberto.</p>
+        <div className="pos-item-payment-list">{selectableOrderItems.map(item => {
+          const available = Math.max(0, Number(item.quantity || 0) - Number(item.allocated_quantity || 0));
+          const quantity = Number(selectedPaymentItems[item.id] || 0);
+          const lineAmount = Math.round(Number(item.line_total || 0) * quantity / Number(item.quantity || 1) * 100) / 100;
+          return <article className={`pos-item-payment-row ${quantity > 0 ? 'selected' : ''}`} key={item.id}>
+            <label className="pos-item-payment-check"><input type="checkbox" checked={quantity > 0} onChange={event => setSelectedPaymentItems(current => ({ ...current, [item.id]: event.target.checked ? available : 0 }))}/><span><b>{Number(item.quantity)}× {item.name}</b><small>{money(item.line_total)} · {item.fraction_label || 'item'}{Number(item.allocated_quantity || 0) > 0 ? ` · ${Number(item.allocated_quantity)} reservado/pago` : ''}</small></span></label>
+            {quantity > 0 && available > 1 && <label className="pos-item-payment-quantity">Qtd.<input type="number" min="0.01" max={available} step="0.01" value={quantity} onChange={event => setSelectedPaymentItems(current => ({ ...current, [item.id]: Math.min(available, Math.max(0.01, Number(event.target.value) || 0.01)) }))}/></label>}
+            {quantity > 0 && <strong>{money(lineAmount)}</strong>}
+          </article>;
+        })}</div>
+        <div className="pos-item-payment-summary"><div><span>Total selecionado</span><b>{money(selectedOrderItemsTotal)}</b></div><div><span>Saldo depois deste pagamento</span><b>{money(selectedItemsRemainder)}</b></div></div>
+        {error && <p className="pos-modal-error">{error}</p>}
+        <button type="button" className="pos-primary" onClick={continueSelectedItemPayment} disabled={!selectedOrderAllocations.length || selectedOrderItemsTotal <= 0}><Wallet size={17}/> Receber {money(selectedOrderItemsTotal)}</button>
+      </section>}
       {dialog === 'register-open' && <form className="pos-modal" onSubmit={submitOpenRegister}>
         <button type="button" className="pos-modal-close" onClick={() => setDialog('')} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><Wallet size={23}/></span><h2>Abrir caixa</h2><p>Informe o valor inicial que ficará disponível para troco.</p><label>Fundo de caixa<input autoFocus type="number" min="0" step="0.01" value={openingAmount} onChange={event => setOpeningAmount(event.target.value)} required/></label>{error && <p className="pos-modal-error">{error}</p>}<button className="pos-primary" disabled={busy}>{busy ? 'Abrindo…' : 'Abrir caixa'}</button>
       </form>}
@@ -503,10 +579,10 @@ export default function PointOfSale() {
         {error && <p className="pos-modal-error">{error}</p>}<div className="pos-customize-total"><span>Preço do item</span><b>{money(customPrice)}</b></div><button type="button" className="pos-primary" onClick={addCustomizedProduct} disabled={Boolean(customProduct.accepts_fractions && customProduct.product_fractions?.length && !customFraction) || Boolean(customProduct.categories?.slug === 'pizzas' && (customSelectedFlavors.length !== customFlavorCount || customSelectedFlavors.some(flavor => !flavor.fraction)))}><Plus size={17}/> Adicionar ao pedido</button>
       </section>}
       {dialog === 'payment' && <form className="pos-modal pos-payment-modal" onSubmit={submitPayment}>
-        <button type="button" className="pos-modal-close" onClick={() => { setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><CircleDollarSign size={23}/></span><h2>{mode === 'delivery' ? 'Receber pedido delivery' : 'Finalizar venda'}</h2><p>{activeOrder ? `Pedido #${activeOrder.order_number}` : mode === 'salao' ? `Mesa ${selectedTable?.number || ''}` : 'Venda rápida no balcão'}</p><div className="pos-payment-total"><span>Saldo a pagar</span><b>{money(totalDue)}</b></div>
+        <button type="button" className="pos-modal-close" onClick={() => { setDialog(''); setPix(null); setPartialCheckout(null); if (mode === 'delivery') setActiveOrder(null); }} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><CircleDollarSign size={23}/></span><h2>{partialCheckout ? 'Receber itens selecionados' : mode === 'delivery' ? 'Receber pedido delivery' : 'Finalizar venda'}</h2><p>{activeOrder ? `Pedido #${activeOrder.order_number}` : mode === 'salao' ? `Mesa ${selectedTable?.number || ''}` : 'Venda rápida no balcão'}</p><div className="pos-payment-total"><span>{partialCheckout ? 'Valor dos itens selecionados' : 'Saldo a pagar'}</span><b>{money(partialCheckout?.amount ?? totalDue)}</b></div>
         {pix ? <div className="pos-pix-panel"><div className="pos-pix-code"><QRCodeSVG value={pix.qr_code} size={196} level="M" includeMargin/></div><strong>{pixStatus}</strong><small>Escaneie o QR Code no aplicativo do banco.</small><button type="button" className="pos-pix-copy" onClick={async () => { await navigator.clipboard.writeText(pix.qr_code); setCopyDone(true); setTimeout(() => setCopyDone(false), 2000); }}>{copyDone ? <Check size={16}/> : <QrCode size={16}/>} {copyDone ? 'Código copiado' : 'Copiar código Pix'}</button></div> : <>
-          <div className="pos-payment-rows">{paymentRows.map((row,index) => <div className="pos-payment-row" key={index}><label>Forma<select value={row.method} onChange={event => updatePaymentRow(index,'method',event.target.value)}>{paymentOptions.map(option => <option value={option.key} key={option.key}>{option.label}</option>)}</select></label><label>Valor<input type="number" min="0.01" step="0.01" value={row.amount} onChange={event => updatePaymentRow(index,'amount',event.target.value)} required/></label>{row.method === 'cash' && <label>Recebido<input type="number" min={row.amount || '0'} step="0.01" value={row.cash_received} onChange={event => updatePaymentRow(index,'cash_received',event.target.value)} required/></label>}{paymentRows.length > 1 && <button type="button" className="pos-remove-payment" onClick={() => removePaymentRow(index)} aria-label="Remover forma de pagamento"><Trash2 size={16}/></button>}</div>)}</div>
-          <div className="pos-payment-actions"><button type="button" className="pos-add-payment" onClick={addPaymentRow}><Plus size={15}/> Adicionar pagamento misto</button><button type="button" className="pos-add-payment pix" onClick={createPix} disabled={busy}><QrCode size={16}/> Gerar Pix dinâmico</button></div>
+          <div className="pos-payment-rows">{paymentRows.map((row,index) => <div className="pos-payment-row" key={index}><label>Forma<select value={row.method} onChange={event => updatePaymentRow(index,'method',event.target.value)}>{(partialCheckout ? [...paymentOptions,{ key: 'pix', label: 'Pix confirmado' }] : paymentOptions).map(option => <option value={option.key} key={option.key}>{option.label}</option>)}</select></label><label>Valor<input type="number" min="0.01" step="0.01" value={row.amount} onChange={event => updatePaymentRow(index,'amount',event.target.value)} required/></label>{row.method === 'cash' && <label>Recebido<input type="number" min={row.amount || '0'} step="0.01" value={row.cash_received} onChange={event => updatePaymentRow(index,'cash_received',event.target.value)} required/></label>}{paymentRows.length > 1 && <button type="button" className="pos-remove-payment" onClick={() => removePaymentRow(index)} aria-label="Remover forma de pagamento"><Trash2 size={16}/></button>}</div>)}</div>
+          {!partialCheckout && <div className="pos-payment-actions"><button type="button" className="pos-add-payment" onClick={addPaymentRow}><Plus size={15}/> Adicionar pagamento misto</button><button type="button" className="pos-add-payment pix" onClick={createPix} disabled={busy}><QrCode size={16}/> Gerar Pix dinâmico</button></div>}
           <div className="pos-payment-sum"><span>Soma informada</span><b>{money(paymentRows.reduce((sum,row) => sum + Number(row.amount || 0),0))}</b></div>
           {paymentRows.some(row => row.method === 'cash') && <div className="pos-payment-sum pos-payment-change" role="status"><span>Troco</span><b>{money(cashChange)}</b></div>}
           </>}
