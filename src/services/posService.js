@@ -14,11 +14,14 @@ export const savePosOrder = input => unwrap(supabase.rpc('pos_save_order', {
   p_items: input.items,
 }));
 
-export const finalizePosOrder = input => unwrap(supabase.rpc('pos_finalize_order', {
-  p_order_id: input.orderId,
-  p_cash_register_id: input.cashRegisterId,
-  p_payments: input.payments,
-}));
+export const finalizePosOrder = input => unwrap(supabase.rpc(
+  input.payments.some(payment => payment.method === 'pix') ? 'pos_finalize_order_with_manual_pix' : 'pos_finalize_order',
+  {
+    p_order_id: input.orderId,
+    p_cash_register_id: input.cashRegisterId,
+    p_payments: input.payments,
+  },
+));
 
 export const paySelectedOrderItems = input => unwrap(supabase.rpc('pos_pay_selected_order_items_mixed', {
   p_order_id: input.orderId,
