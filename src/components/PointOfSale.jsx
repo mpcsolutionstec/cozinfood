@@ -322,6 +322,7 @@ export default function PointOfSale({ fullscreen = false, onToggleFullscreen = (
       const isF3 = key === 'f3' || code === 'F3';
       const isF4 = key === 'f4' || code === 'F4';
       const isEscape = key === 'escape' || code === 'Escape';
+      const isDelete = key === 'delete' || code === 'Delete';
       if (dialog) {
         if (isEscape) { event.preventDefault(); event.stopPropagation(); setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }
         return;
@@ -329,7 +330,7 @@ export default function PointOfSale({ fullscreen = false, onToggleFullscreen = (
       if (isF2) { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); }
       if (isF3) { event.preventDefault(); event.stopPropagation(); selectMode(mode === 'salao' ? 'balcao' : 'salao'); }
       if (isF4) { event.preventDefault(); event.stopPropagation(); openPayment(); }
-      if (isEscape && cart.length) {
+      if (isDelete && cart.length) {
         const target = event.target;
         if (target instanceof HTMLElement && ['INPUT','TEXTAREA','SELECT'].includes(target.tagName)) return;
         event.preventDefault(); event.stopPropagation(); removeItem(cart[cart.length - 1].key);
@@ -556,7 +557,7 @@ export default function PointOfSale({ fullscreen = false, onToggleFullscreen = (
               <button type="button" className="pos-shortcut" onClick={() => searchRef.current?.focus()}><kbd>F2</kbd><span>Buscar produto</span></button>
               <button type="button" className="pos-shortcut" onClick={() => selectMode(mode === 'salao' ? 'balcao' : 'salao')}><kbd>F3</kbd><span>Alternar modo</span></button>
               <button type="button" className="pos-shortcut" onClick={openPayment}><kbd>F4</kbd><span>Pagamento</span></button>
-              <button type="button" className="pos-shortcut" disabled={!cart.length} onClick={() => { removeItem(cart[cart.length - 1].key); setMessage('Último item removido do carrinho.'); }}><kbd>Esc</kbd><span>Remover último item</span></button>
+              <button type="button" className="pos-shortcut" disabled={!cart.length} onClick={() => { removeItem(cart[cart.length - 1].key); setMessage('Último item removido do carrinho.'); }}><kbd>Delete</kbd><span>Remover último item</span></button>
             </div>
           </section>
         </div>
