@@ -380,12 +380,11 @@ export default function PointOfSale() {
         : Math.max(0, Number(targetOrder.total || 0) - Number(targetOrder.paid_amount || 0));
       if (Math.abs(sum - due) > 0.01) throw new Error(`Os pagamentos somam ${money(sum)}; o saldo é ${money(due)}.`);
       if (partialCheckout?.orderId === targetOrder.id) {
-        if (payments.length !== 1) throw new Error('Use uma forma de pagamento para os itens selecionados.');
         const partialResult = await paySelectedOrderItems({
           orderId: targetOrder.id,
           cashRegisterId: register.id,
           items: partialCheckout.items,
-          payment: payments[0],
+          payments,
         });
         setDialog(''); setPaymentRows([]); setPix(null); setPartialCheckout(null); setSelectedPaymentItems({});
         setMessage(`Pagamento dos itens registrado. Saldo restante da mesa: ${money(partialResult?.remaining || 0)}.`);
@@ -582,7 +581,7 @@ export default function PointOfSale() {
         <button type="button" className="pos-modal-close" onClick={() => { setDialog(''); setPix(null); setPartialCheckout(null); if (mode === 'delivery') setActiveOrder(null); }} aria-label="Fechar"><X size={19}/></button><span className="pos-modal-icon"><CircleDollarSign size={23}/></span><h2>{partialCheckout ? 'Receber itens selecionados' : mode === 'delivery' ? 'Receber pedido delivery' : 'Finalizar venda'}</h2><p>{activeOrder ? `Pedido #${activeOrder.order_number}` : mode === 'salao' ? `Mesa ${selectedTable?.number || ''}` : 'Venda rápida no balcão'}</p><div className="pos-payment-total"><span>{partialCheckout ? 'Valor dos itens selecionados' : 'Saldo a pagar'}</span><b>{money(partialCheckout?.amount ?? totalDue)}</b></div>
         {pix ? <div className="pos-pix-panel"><div className="pos-pix-code"><QRCodeSVG value={pix.qr_code} size={196} level="M" includeMargin/></div><strong>{pixStatus}</strong><small>Escaneie o QR Code no aplicativo do banco.</small><button type="button" className="pos-pix-copy" onClick={async () => { await navigator.clipboard.writeText(pix.qr_code); setCopyDone(true); setTimeout(() => setCopyDone(false), 2000); }}>{copyDone ? <Check size={16}/> : <QrCode size={16}/>} {copyDone ? 'Código copiado' : 'Copiar código Pix'}</button></div> : <>
           <div className="pos-payment-rows">{paymentRows.map((row,index) => <div className="pos-payment-row" key={index}><label>Forma<select value={row.method} onChange={event => updatePaymentRow(index,'method',event.target.value)}>{(partialCheckout ? [...paymentOptions,{ key: 'pix', label: 'Pix confirmado' }] : paymentOptions).map(option => <option value={option.key} key={option.key}>{option.label}</option>)}</select></label><label>Valor<input type="number" min="0.01" step="0.01" value={row.amount} onChange={event => updatePaymentRow(index,'amount',event.target.value)} required/></label>{row.method === 'cash' && <label>Recebido<input type="number" min={row.amount || '0'} step="0.01" value={row.cash_received} onChange={event => updatePaymentRow(index,'cash_received',event.target.value)} required/></label>}{paymentRows.length > 1 && <button type="button" className="pos-remove-payment" onClick={() => removePaymentRow(index)} aria-label="Remover forma de pagamento"><Trash2 size={16}/></button>}</div>)}</div>
-          {!partialCheckout && <div className="pos-payment-actions"><button type="button" className="pos-add-payment" onClick={addPaymentRow}><Plus size={15}/> Adicionar pagamento misto</button><button type="button" className="pos-add-payment pix" onClick={createPix} disabled={busy}><QrCode size={16}/> Gerar Pix dinâmico</button></div>}
+          <div className="pos-payment-actions"><button type="button" className="pos-add-payment" onClick={addPaymentRow}><Plus size={15}/> Adicionar pagamento misto</button>{!partialCheckout && <button type="button" className="pos-add-payment pix" onClick={createPix} disabled={busy}><QrCode size={16}/> Gerar Pix dinâmico</button>}</div>
           <div className="pos-payment-sum"><span>Soma informada</span><b>{money(paymentRows.reduce((sum,row) => sum + Number(row.amount || 0),0))}</b></div>
           {paymentRows.some(row => row.method === 'cash') && <div className="pos-payment-sum pos-payment-change" role="status"><span>Troco</span><b>{money(cashChange)}</b></div>}
           </>}
