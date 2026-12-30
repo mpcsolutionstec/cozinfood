@@ -316,23 +316,29 @@ export default function PointOfSale({ fullscreen = false, onToggleFullscreen = (
 
   useEffect(() => {
     const onKeyDown = event => {
+      const key = String(event.key || '').toLowerCase();
+      const code = String(event.code || '');
+      const isF2 = key === 'f2' || code === 'F2';
+      const isF3 = key === 'f3' || code === 'F3';
+      const isF4 = key === 'f4' || code === 'F4';
+      const isEscape = key === 'escape' || code === 'Escape';
       if (dialog) {
-        if (event.key === 'Escape') { event.preventDefault(); setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }
+        if (isEscape) { event.preventDefault(); event.stopPropagation(); setDialog(''); setPix(null); if (mode === 'delivery') setActiveOrder(null); }
         return;
       }
-      if (event.key === 'F2') { event.preventDefault(); searchRef.current?.focus(); }
-      if (event.key === 'F3') { event.preventDefault(); selectMode(mode === 'salao' ? 'balcao' : 'salao'); }
-      if (event.key === 'F4') { event.preventDefault(); openPayment(); }
-      if (event.key === 'Escape' && cart.length) {
+      if (isF2) { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); }
+      if (isF3) { event.preventDefault(); event.stopPropagation(); selectMode(mode === 'salao' ? 'balcao' : 'salao'); }
+      if (isF4) { event.preventDefault(); event.stopPropagation(); openPayment(); }
+      if (isEscape && cart.length) {
         const target = event.target;
         if (target instanceof HTMLElement && ['INPUT','TEXTAREA','SELECT'].includes(target.tagName)) return;
-        event.preventDefault(); removeItem(cart[cart.length - 1].key);
+        event.preventDefault(); event.stopPropagation(); removeItem(cart[cart.length - 1].key);
         setMessage('Último item removido do carrinho.');
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, cart, setMode, removeItem, register, isCashier, canSell, activeOrder, totalDue, selectedTable, dialog]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [mode, cart, dialog, selectMode, openPayment, removeItem, setDialog, setPix, setActiveOrder, setMessage]);
 
   const openCashClose = async () => {
     if (!canCloseRegister || !register) return;
