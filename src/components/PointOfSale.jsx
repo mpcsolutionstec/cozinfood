@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, ListChecks, Plus, QrCode, Search, ShoppingCart, Trash2, Truck, Utensils, Wallet, X } from 'lucide-react';
+import { Barcode, Banknote, Check, ChefHat, CircleDollarSign, Clock3, CreditCard, Keyboard, ListChecks, Maximize2, Minimize2, Plus, QrCode, Search, ShoppingCart, Trash2, Truck, Utensils, Wallet, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from './AuthGate';
 import { useTableStatus } from '../hooks/useTableStatus';
@@ -22,7 +22,7 @@ const publicImage = product => {
   return product?.image_path && supabase ? supabase.storage.from('product-images').getPublicUrl(product.image_path).data.publicUrl : '';
 };
 
-export default function PointOfSale() {
+export default function PointOfSale({ fullscreen = false, onToggleFullscreen = () => {} }) {
   const { profile } = useAuth();
   const { tables, loading: tablesLoading, refresh: refreshTables } = useTableStatus();
   const mode = usePosStore(state => state.mode);
@@ -478,6 +478,7 @@ export default function PointOfSale() {
           <button className={mode === 'salao' ? 'active' : ''} onClick={() => selectMode('salao')}><Utensils size={17}/> Salão / Mesas</button>
           <button className={mode === 'delivery' ? 'active' : ''} onClick={() => selectMode('delivery')}><Truck size={17}/> Delivery</button>
         </div>
+        <button className="pos-fullscreen-toggle" type="button" onClick={onToggleFullscreen} aria-pressed={fullscreen} title={fullscreen ? 'Voltar ao menu lateral' : 'Ocultar menu lateral'}>{fullscreen ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}<span>{fullscreen ? 'Tela normal' : 'Tela cheia'}</span></button>
         <div className={`pos-register ${register ? 'open' : ''}`}>
           <span className="pos-register-dot"/><span>Caixa {register ? 'aberto' : 'fechado'}</span>
           {isCashier && register && canCloseRegister && <button onClick={openCashClose}>Fechar caixa</button>}{isCashier && !register && canOpenRegister && <button onClick={() => { setError(''); setDialog('register-open'); }}>Abrir caixa</button>}
@@ -543,7 +544,15 @@ export default function PointOfSale() {
           {cart.length > 0 && <div><span>{mode === 'salao' ? 'Novos itens' : 'Subtotal'}</span><b>{money(cartTotal)}</b></div>}
           <div className="pos-ticket-total"><span>Total {mode === 'salao' ? 'da comanda' : 'da venda'}</span><strong>{money(mode === 'salao' ? tableOrdersTotal + cartTotal : cartTotal)}</strong></div>
           {mode === 'balcao' ? <button className="pos-primary" onClick={openPayment} disabled={!cart.length || busy || !canSell}><CircleDollarSign size={18}/> Finalizar pagamento <kbd>F4</kbd></button> : <div className="pos-salon-actions"><button className="pos-primary" onClick={sendToKitchen} disabled={!cart.length || !selectedTable || busy}><ChefHat size={18}/> Enviar à produção</button><button className="pos-secondary" onClick={openPayment} disabled={!activeOrder && !cart.length || busy || !canSell}><Wallet size={17}/> Fechar conta</button>{activeOrder && <button className="pos-secondary pos-select-items-action" onClick={openSelectedItemPayment} disabled={busy || !canSell || cart.length > 0 || !selectableOrderItems.length}><ListChecks size={17}/> Selecionar itens</button>}</div>}
-          <small className="pos-shortcuts">F2 buscar · F3 alternar modo · F4 pagamento · Esc remover último item</small>
+          <section className="pos-shortcuts" aria-label="Atalhos do PDV">
+            <div className="pos-shortcuts-heading"><Keyboard size={17}/><b>Atalhos rápidos</b><span>Teclado ou clique</span></div>
+            <div className="pos-shortcuts-grid">
+              <button type="button" className="pos-shortcut" onClick={() => searchRef.current?.focus()}><kbd>F2</kbd><span>Buscar produto</span></button>
+              <button type="button" className="pos-shortcut" onClick={() => selectMode(mode === 'salao' ? 'balcao' : 'salao')}><kbd>F3</kbd><span>Alternar modo</span></button>
+              <button type="button" className="pos-shortcut" onClick={openPayment}><kbd>F4</kbd><span>Pagamento</span></button>
+              <button type="button" className="pos-shortcut" disabled={!cart.length} onClick={() => { removeItem(cart[cart.length - 1].key); setMessage('Último item removido do carrinho.'); }}><kbd>Esc</kbd><span>Remover último item</span></button>
+            </div>
+          </section>
         </div>
       </aside>
     </div>}
